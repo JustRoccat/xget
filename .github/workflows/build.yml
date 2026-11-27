@@ -7,6 +7,8 @@ on:
 jobs:
   musl:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -15,7 +17,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y musl-tools pkg-config perl build-essential
       - run: cargo build --release --target x86_64-unknown-linux-musl
       - run: ls -lh target/x86_64-unknown-linux-musl/release/xget
-      - uses: actions/upload-artifact@v4
+      - run: cp target/x86_64-unknown-linux-musl/release/xget xget-x86_64-musl
+      - uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
         with:
-          name: xget-x86_64-musl
-          path: target/x86_64-unknown-linux-musl/release/xget
+          files: xget-x86_64-musl
