@@ -112,8 +112,43 @@ pub fn state_path() -> PathBuf {
     PathBuf::from(".xget-state.json")
 }
 
+fn lock_path_for(state: &PathBuf) -> PathBuf {
+    let mut s = state.as_os_str().to_owned();
+    s.push(".lock");
+    PathBuf::from(s)
+}
+
+fn acquire_state_lock(state: &PathBuf) {
+    let lock = lock_path_for(state);
+    for _ in 0..100 {
+        if let Ok(md) = std::fs::metadata(&lock) {
+            if let Ok(mtime) = md.modified() {
+                if mtime.elapsed().map(|e| e.as_secs() > 30).unwrap_or(false) {
+                    let _ = std::fs::remove_file(&lock);
+                }
+            }
+        }
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock)
+        {
+            Ok(_) => return,
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    }
+}
+
+fn release_state_lock(state: &PathBuf) {
+    let _ = std::fs::remove_file(lock_path_for(state));
+}
+
 impl Store {
     pub fn load() -> Result<Self> {
+        Store::load_nolock()
+    }
+
+    fn load_nolock() -> Result<Self> {
         let path = state_path();
         if !path.exists() {
             return Ok(Self {
@@ -161,6 +196,14 @@ impl Store {
     }
 
     pub fn save(&self) -> Result<()> {
+        let path = self.path.clone();
+        acquire_state_lock(&path);
+        let res = self.save_locked();
+        release_state_lock(&path);
+        res
+    }
+
+    fn save_locked(&self) -> Result<()> {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("cannot create directory {}", parent.display()))?;
@@ -170,6 +213,22 @@ impl Store {
         std::fs::write(&tmp, raw)?;
         std::fs::rename(&tmp, &self.path)?;
         Ok(())
+    }
+
+    pub fn update<R>(f: impl FnOnce(&mut Store) -> R) -> Result<R> {
+        let path = state_path();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        acquire_state_lock(&path);
+        let res = (|| -> Result<R> {
+            let mut store = Store::load_nolock()?;
+            let out = f(&mut store);
+            store.save_locked()?;
+            Ok(out)
+        })();
+        release_state_lock(&path);
+        res
     }
 
     pub fn all(&self) -> &[Record] {

@@ -244,6 +244,8 @@ struct TorrentSidecar {
     url: String,
     total: u64,
     name: String,
+    #[serde(default)]
+    downloaded: u64,
 }
 
 fn source_display(source: &TorrentSource) -> String {
@@ -259,9 +261,39 @@ fn write_sidecar(dir: &Path, source: &TorrentSource, meta: &TorrentMeta) {
         url: source_display(source),
         total: meta.total_length,
         name: meta.name.clone(),
+        downloaded: 0,
     };
     if let Ok(raw) = serde_json::to_string_pretty(&sc) {
         let _ = std::fs::write(torrent_meta_file(dir), raw);
+    }
+}
+
+fn update_sidecar_progress(dir: &Path, downloaded: u64) {
+    let p = torrent_meta_file(dir);
+    let mut sc: TorrentSidecar = std::fs::read_to_string(&p)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or(TorrentSidecar {
+            url: String::new(),
+            total: 0,
+            name: String::new(),
+            downloaded: 0,
+        });
+    if downloaded > sc.downloaded {
+        sc.downloaded = downloaded;
+        if let Ok(raw) = serde_json::to_string_pretty(&sc) {
+            let _ = std::fs::write(&p, raw);
+        }
+    }
+}
+
+pub fn read_sidecar_progress(dir: &Path, url: &str) -> Option<(u64, String, u64)> {
+    let raw = std::fs::read_to_string(torrent_meta_file(dir)).ok()?;
+    let sc: TorrentSidecar = serde_json::from_str(&raw).ok()?;
+    if sc.url == url {
+        Some((sc.total, sc.name, sc.downloaded))
+    } else {
+        None
     }
 }
 
@@ -571,8 +603,19 @@ pub async fn run(
             bar.abandon_with_message("error");
             bail!("torrent error: {e}");
         }
-        bar.set_length(st.total_bytes.max(total));
-        bar.set_position(st.progress_bytes.min(st.total_bytes.max(total)));
+        let verified: u64 = st
+            .live
+            .as_ref()
+            .map(|live| {
+                live.snapshot
+                    .downloaded_and_checked_bytes
+                    .min(st.total_bytes.max(total))
+            })
+            .unwrap_or(0);
+        let shown = verified.min(total);
+        bar.set_length(total);
+        bar.set_position(shown);
+        update_sidecar_progress(&folder, shown);
         if let Some(live) = st.live.as_ref() {
             let p = &live.snapshot.peer_stats;
             bar.set_message(format!(

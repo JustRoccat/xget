@@ -2137,14 +2137,18 @@ fn print_status_records(recs: &[Record], via_daemon: bool) -> bool {
         let out = PathBuf::from(&r.output);
         let engine = r.engine();
         let (total, live) = if engine == Engine::Torrent {
-            let sc_total = r
+            let dir = r
                 .torrent_dir
                 .as_deref()
-                .and_then(|d| torrent::read_sidecar(Path::new(d), &r.url))
-                .map(|(t, _)| t);
-            let total = r.total_bytes.or(sc_total);
-            let live = torrent::disk_usage(&out).min(total.unwrap_or(u64::MAX));
-            (total, live)
+                .map(Path::new)
+                .unwrap_or(Path::new(&r.output));
+            match torrent::read_sidecar_progress(dir, &r.url) {
+                Some((t, _, d)) => (Some(t), d.min(t)),
+                None => {
+                    let tot = r.total_bytes;
+                    (tot, r.downloaded.min(tot.unwrap_or(u64::MAX)))
+                }
+            }
         } else {
             let (tot, live) = read_progress(&out, &r.url);
             (tot.or(r.total_bytes), live)

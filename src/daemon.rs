@@ -185,27 +185,24 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
             if url.is_empty() || output.is_empty() {
                 return (json!({}), Some("add needs url and output".to_string()), false);
             }
-            match Store::load() {
-                Ok(mut s) => {
-                    let engine = if kind == "torrent" { Engine::Torrent } else { Engine::Direct };
-                    let id = s.add(
-                        url,
-                        PathBuf::from(output),
-                        connections.clamp(1, 32),
-                        engine,
-                        Vec::new(),
-                        0,
-                        None,
-                        None,
-                    );
-                    if let Some(r) = s.get_mut(id) {
-                        r.status = Status::Downloading;
-                    }
-                    match s.save() {
-                        Ok(()) => (json!({"id": id}), None, false),
-                        Err(e) => (json!({}), Some(format!("{e:#}")), false),
-                    }
+            match Store::update(|s| {
+                let engine = if kind == "torrent" { Engine::Torrent } else { Engine::Direct };
+                let id = s.add(
+                    url.clone(),
+                    PathBuf::from(output.clone()),
+                    connections.clamp(1, 32),
+                    engine,
+                    Vec::new(),
+                    0,
+                    None,
+                    None,
+                );
+                if let Some(r) = s.get_mut(id) {
+                    r.status = Status::Downloading;
                 }
+                id
+            }) {
+                Ok(id) => (json!({"id": id}), None, false),
                 Err(e) => (json!({}), Some(format!("{e:#}")), false),
             }
         }
@@ -213,18 +210,17 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
             let Some(id) = params.get("id").and_then(|v| v.as_u64()).map(|v| v as u32) else {
                 return (json!({}), Some("pause needs id".to_string()), false);
             };
-            match Store::load() {
-                Ok(mut s) => {
-                    let Some(r) = s.get_mut(id) else {
-                        return (json!({}), Some(format!("no such download with id {id}")), false);
-                    };
-                    r.status = Status::Paused;
-                    r.error = None;
-                    match s.save() {
-                        Ok(()) => (json!({"id": id, "status": "paused"}), None, false),
-                        Err(e) => (json!({}), Some(format!("{e:#}")), false),
-                    }
-                }
+            enum POut { Ok, NoSuch }
+            match Store::update(|s| {
+                let Some(r) = s.get_mut(id) else {
+                    return POut::NoSuch;
+                };
+                r.status = Status::Paused;
+                r.error = None;
+                POut::Ok
+            }) {
+                Ok(POut::Ok) => (json!({"id": id, "status": "paused"}), None, false),
+                Ok(POut::NoSuch) => (json!({}), Some(format!("no such download with id {id}")), false),
                 Err(e) => (json!({}), Some(format!("{e:#}")), false),
             }
         }
@@ -232,18 +228,17 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
             let Some(id) = params.get("id").and_then(|v| v.as_u64()).map(|v| v as u32) else {
                 return (json!({}), Some("resume_state needs id".to_string()), false);
             };
-            match Store::load() {
-                Ok(mut s) => {
-                    let Some(r) = s.get_mut(id) else {
-                        return (json!({}), Some(format!("no such download with id {id}")), false);
-                    };
-                    r.status = Status::Downloading;
-                    r.error = None;
-                    match s.save() {
-                        Ok(()) => (json!({"id": id, "status": "active"}), None, false),
-                        Err(e) => (json!({}), Some(format!("{e:#}")), false),
-                    }
-                }
+            enum ROut { Ok, NoSuch }
+            match Store::update(|s| {
+                let Some(r) = s.get_mut(id) else {
+                    return ROut::NoSuch;
+                };
+                r.status = Status::Downloading;
+                r.error = None;
+                ROut::Ok
+            }) {
+                Ok(ROut::Ok) => (json!({"id": id, "status": "active"}), None, false),
+                Ok(ROut::NoSuch) => (json!({}), Some(format!("no such download with id {id}")), false),
                 Err(e) => (json!({}), Some(format!("{e:#}")), false),
             }
         }
@@ -252,22 +247,21 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
                 return (json!({}), Some("complete needs id".to_string()), false);
             };
             let total = params.get("total").and_then(|v| v.as_u64());
-            match Store::load() {
-                Ok(mut s) => {
-                    let Some(r) = s.get_mut(id) else {
-                        return (json!({}), Some(format!("no such download with id {id}")), false);
-                    };
-                    r.status = Status::Completed;
-                    r.error = None;
-                    if let Some(t) = total {
-                        r.total_bytes = Some(t);
-                        r.downloaded = t;
-                    }
-                    match s.save() {
-                        Ok(()) => (json!({"id": id, "status": "done"}), None, false),
-                        Err(e) => (json!({}), Some(format!("{e:#}")), false),
-                    }
+            enum COut { Ok, NoSuch }
+            match Store::update(|s| {
+                let Some(r) = s.get_mut(id) else {
+                    return COut::NoSuch;
+                };
+                r.status = Status::Completed;
+                r.error = None;
+                if let Some(t) = total {
+                    r.total_bytes = Some(t);
+                    r.downloaded = t;
                 }
+                COut::Ok
+            }) {
+                Ok(COut::Ok) => (json!({"id": id, "status": "done"}), None, false),
+                Ok(COut::NoSuch) => (json!({}), Some(format!("no such download with id {id}")), false),
                 Err(e) => (json!({}), Some(format!("{e:#}")), false),
             }
         }
@@ -276,18 +270,17 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
                 return (json!({}), Some("fail needs id".to_string()), false);
             };
             let err = params.get("error").and_then(|v| v.as_str()).unwrap_or("failed").to_string();
-            match Store::load() {
-                Ok(mut s) => {
-                    let Some(r) = s.get_mut(id) else {
-                        return (json!({}), Some(format!("no such download with id {id}")), false);
-                    };
-                    r.status = Status::Failed;
-                    r.error = Some(err);
-                    match s.save() {
-                        Ok(()) => (json!({"id": id, "status": "failed"}), None, false),
-                        Err(e) => (json!({}), Some(format!("{e:#}")), false),
-                    }
-                }
+            enum FOut { Ok, NoSuch }
+            match Store::update(|s| {
+                let Some(r) = s.get_mut(id) else {
+                    return FOut::NoSuch;
+                };
+                r.status = Status::Failed;
+                r.error = Some(err.clone());
+                FOut::Ok
+            }) {
+                Ok(FOut::Ok) => (json!({"id": id, "status": "failed"}), None, false),
+                Ok(FOut::NoSuch) => (json!({}), Some(format!("no such download with id {id}")), false),
                 Err(e) => (json!({}), Some(format!("{e:#}")), false),
             }
         }
@@ -295,14 +288,9 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
             let Some(id) = params.get("id").and_then(|v| v.as_u64()).map(|v| v as u32) else {
                 return (json!({}), Some("remove needs id".to_string()), false);
             };
-            match Store::load() {
-                Ok(mut s) => match s.remove(id) {
-                    Some(_) => match s.save() {
-                        Ok(()) => (json!({"id": id, "removed": true}), None, false),
-                        Err(e) => (json!({}), Some(format!("{e:#}")), false),
-                    },
-                    None => (json!({}), Some(format!("no such download with id {id}")), false),
-                },
+            match Store::update(|s| s.remove(id).is_some()) {
+                Ok(true) => (json!({"id": id, "removed": true}), None, false),
+                Ok(false) => (json!({}), Some(format!("no such download with id {id}")), false),
                 Err(e) => (json!({}), Some(format!("{e:#}")), false),
             }
         }
