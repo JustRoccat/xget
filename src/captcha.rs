@@ -55,17 +55,46 @@ pub fn open_in_browser(url: &str) {
     }
 }
 
+fn browser_matches(browser: Option<&str>, aliases: &[&str]) -> bool {
+    match browser {
+        None => true,
+        Some(b) => {
+            let b = b.to_lowercase();
+            if b == "auto" {
+                return true;
+            }
+            aliases.iter().any(|a| b.contains(a))
+        }
+    }
+}
+
+fn mtime_of(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
 pub fn cookie_candidates(browser: Option<&str>) -> Vec<PathBuf> {
     let home = match dirs::home_dir() {
         Some(h) => h,
         None => return Vec::new(),
     };
-    let mut out = Vec::new();
-    let want_ff = browser.is_none_or(|b| matches!(b.to_lowercase().as_str(), "firefox" | "auto"));
-    let want_ch =
-        browser.is_none_or(|b| matches!(b.to_lowercase().as_str(), "chrome" | "chromium" | "auto"));
-    if want_ff {
-        let base = home.join(".mozilla").join("firefox");
+    let mut tagged: Vec<(PathBuf, &'static str)> = Vec::new();
+
+    let ff_bases: &[(&str, &[&str])] = &[
+        (".mozilla/firefox", &["firefox"]),
+        (".librewolf", &["librewolf"]),
+        (".zen", &["zen"]),
+        (".waterwolf", &["waterfox"]),
+        (".waterfox", &["waterfox"]),
+        (".tor-browser", &["tor"]),
+    ];
+    let gecko_group = ["gecko", "firefox-family", "mozilla"];
+    for (rel, tags) in ff_bases {
+        let mut aliases: Vec<&str> = tags.to_vec();
+        aliases.extend(gecko_group);
+        if !browser_matches(browser, &aliases) {
+            continue;
+        }
+        let base = home.join(rel);
         if let Ok(rd) = std::fs::read_dir(&base) {
             for e in rd.flatten() {
                 let p = e.path();
@@ -74,23 +103,46 @@ pub fn cookie_candidates(browser: Option<&str>) -> Vec<PathBuf> {
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_default();
                 if p.is_dir() && (name.ends_with(".default") || name.contains("default")) {
-                    out.push(p.join("cookies.sqlite"));
-                    out.push(p.join("cookies.txt"));
+                    tagged.push((p.join("cookies.sqlite"), tags[0]));
+                    tagged.push((p.join("cookies.txt"), tags[0]));
                 }
             }
         }
     }
-    if want_ch {
-        for profile in [
-            "google-chrome/Default",
-            "chromium/Default",
-            "google-chrome/Profile 1",
-        ] {
-            out.push(home.join(".config").join(profile).join("Cookies"));
-            out.push(home.join(".config").join(profile).join("cookies.txt"));
+    let ch_roots: &[(&str, &'static str, &[&str])] = &[
+        ("google-chrome", "chrome", &["chrome", "google", "chromium"]),
+        ("chromium", "chromium", &["chromium", "chrome", "ungoogled"]),
+        ("ungoogled-chromium", "chromium", &["ungoogled", "chromium"]),
+        (
+            "BraveSoftware/Brave-Browser",
+            "brave",
+            &["brave", "chromium"],
+        ),
+        ("microsoft-edge", "edge", &["edge", "microsoft", "chromium"]),
+        ("opera", "opera", &["opera", "chromium"]),
+        ("vivaldi", "vivaldi", &["vivaldi", "chromium"]),
+        ("net.imput.helium", "helium", &["helium", "chromium"]),
+        ("helium", "helium", &["helium", "chromium"]),
+        ("arc", "arc", &["arc", "chromium"]),
+        ("yandex", "yandex", &["yandex", "chromium"]),
+    ];
+    let profiles = ["Default", "Profile 1", "Profile 2", ""];
+    for (root, tag, aliases) in ch_roots {
+        if !browser_matches(browser, aliases) {
+            continue;
+        }
+        for prof in profiles {
+            let dir = if prof.is_empty() {
+                home.join(".config").join(root)
+            } else {
+                home.join(".config").join(root).join(prof)
+            };
+            tagged.push((dir.join("Cookies"), tag));
+            tagged.push((dir.join("cookies.txt"), tag));
         }
     }
-    out
+    tagged.sort_by_key(|(p, _)| std::cmp::Reverse(mtime_of(p)));
+    tagged.into_iter().map(|(p, _)| p).collect()
 }
 
 pub fn parse_netscape_jar(text: &str) -> String {

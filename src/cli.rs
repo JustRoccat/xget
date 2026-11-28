@@ -44,7 +44,7 @@ pub enum Command {
         selector: Option<String>,
         #[arg(long = "cookies", value_name = "STR")]
         cookies: Option<String>,
-        #[arg(long = "captcha", value_name = "BROWSER")]
+        #[arg(long = "captcha", value_name = "BROWSER", help = "solve captcha in browser, then take over cookies (auto or: firefox, librewolf, zen, waterfox, tor, chrome, chromium, brave, edge, opera, vivaldi, helium, arc, yandex)")]
         captcha: Option<String>,
         #[arg(short = 'x', long = "proxy", value_name = "URL")]
         proxy: Option<String>,

@@ -665,7 +665,7 @@ fn cmd_guide(page: Option<String>) -> Result<()> {
         ),
         (
             "captcha",
-            "CAPTCHA-HANDOFF (solve in browser, xget continues)\n\n  Detection: g-recaptcha/recaptcha, cf-turnstile/turnstile,\n  data-sitekey, or generic `captcha` in the source page.\n\n  xget add <FILE-URL> --referer <PAGE-URL> --captcha auto\n       [--captcha firefox|chrome] [--cookies 'a=1']\n\n  Flow: source page shows captcha -> xdg-open in browser ->\n  wait up to 5 min -> adopt cookies from the profile\n  (Firefox cookies.sqlite / Chrome Cookies: Netscape jar first,\n  sqlite token-scan fallback) or a pasted final link ->\n  continue with segments (Range from done, 8 MiB chunks).",
+            "CAPTCHA-HANDOFF (solve in browser, xget continues)\n\n  Detection: g-recaptcha/recaptcha, cf-turnstile/turnstile,\n  data-sitekey, or generic `captcha` in the source page.\n\n  xget add <FILE-URL> --referer <PAGE-URL> --captcha auto\n       [--captcha firefox|librewolf|zen|chrome|brave|edge|opera|vivaldi|helium] [--cookies 'a=1']\n\n  Flow: source page shows captcha -> xdg-open in browser ->\n  wait up to 5 min -> adopt cookies from the profile\n  (Firefox cookies.sqlite / Chromium Cookies: Netscape jar first,\n  sqlite token-scan fallback) or a pasted final link ->\n  continue with segments (Range from done, 8 MiB chunks).\n\n  Chromium-family: chrome, chromium, ungoogled, brave, edge,\n  opera, vivaldi, helium, arc, yandex.\n  Firefox-family: firefox, librewolf, zen, waterfox, tor.\n  Profiles are tried most-recently-used first (by Cookies mtime),\n  so the browser you used last wins. Explicit --captcha <name>\n  narrows to that family only.",
         ),
         (
             "hls",
