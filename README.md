@@ -4,6 +4,8 @@
 
 > Grab it fast, resume it later.
 
+> Not affiliated with any other `xget` applications, nor is this `xget` a fork of any kind. An original project.
+
 `xget` is a download manager for the terminal built in Rust. It pulls files over HTTP with segmented Range downloads, queues batches, handles torrents in process, streams HLS/DASH playlists to single files, builds .torrent files, talks WebDAV, refreshes expiring links, and works as a curl replacement for quick requests. A background daemon can own the queue so downloads survive closed terminals.
 
 `xget guide` lists short topic pages with examples.
