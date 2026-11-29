@@ -38,6 +38,9 @@
 ## Installation
 
 ```bash
+# From crates.io
+cargo install xget
+
 # Local
 git clone https://github.com/JustRoccat/xget
 cd xget
