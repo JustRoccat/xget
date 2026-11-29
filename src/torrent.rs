@@ -629,7 +629,7 @@ pub async fn run(
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {
                 bar.abandon_with_message("interrupted");
-                bail!("interrupted (Ctrl-C) — resume re-checks pieces and continues");
+                bail!("interrupted (Ctrl-C) - resume re-checks pieces and continues");
             }
             _ = tokio::time::sleep(POLL_INTERVAL) => {}
         }

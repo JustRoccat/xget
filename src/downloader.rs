@@ -257,6 +257,20 @@ pub async fn run_download(url: &str, out_path: &Path, opts: &DownloadOptions) ->
 
     let client = make_client_with(opts.proxy.as_deref())?;
     fafo::prefetch_dns(url).await;
+    if let Ok(head) = tokio::time::timeout(
+        Duration::from_secs(10),
+        client
+            .head(url)
+            .header(reqwest::header::ACCEPT_ENCODING, "identity")
+            .send(),
+    )
+    .await
+        && let Ok(resp) = head
+        && resp.status().is_client_error()
+    {
+        let code = resp.status();
+        anyhow::bail!("server responded {code} (not retrying)");
+    }
     let (total, ranges, _h3_won) = probe(&client, url, opts.allow_h3).await;
     let mut explicit = filter_mirrors(&client, &opts.mirrors, total).await;
     let mut auto = Vec::new();
@@ -958,7 +972,7 @@ async fn segmented(
     let res = tokio::select! {
         r = wait_all => r,
         _ = tokio::signal::ctrl_c() => {
-            Err(anyhow!("interrupted (Ctrl-C) — download can be resumed with `resume`"))
+            Err(anyhow!("interrupted (Ctrl-C) - download can be resumed with `resume`"))
         }
     };
     flush_stop.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -979,7 +993,7 @@ async fn segmented(
             if got < total {
                 total_bar.abandon_with_message("incomplete");
                 bail!(
-                    "only {} of {} downloaded — can be resumed with `resume`",
+                    "only {} of {} downloaded - can be resumed with `resume`",
                     format_bytes(got),
                     format_bytes(total)
                 );
@@ -1340,6 +1354,11 @@ async fn single_stream(
             resume_from = 0;
             bar.set_position(0);
         } else if !code.is_success() && code != StatusCode::PARTIAL_CONTENT {
+            if code.is_client_error() {
+                bar.abandon_with_message("error");
+                mp.clear().ok();
+                bail!("server responded {code} (not retrying)");
+            }
             attempt += 1;
             if attempt > opts.retries {
                 bar.abandon_with_message("error");
@@ -1368,7 +1387,7 @@ async fn single_stream(
             loop {
                 tokio::select! {
                     _ = tokio::signal::ctrl_c() => {
-                        bail!("interrupted (Ctrl-C) — download can be resumed with `resume`");
+                        bail!("interrupted (Ctrl-C) - download can be resumed with `resume`");
                     }
                     chunk = resp.chunk() => {
                         let chunk = chunk.with_context(|| "response read error")?;

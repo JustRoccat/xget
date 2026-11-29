@@ -187,7 +187,7 @@ impl Store {
                 r.ytdlp = false;
                 r.status = Status::Failed;
                 r.error = Some(format!(
-                    "this record is old media (page, e.g. YouTube): {} — xget downloads files and torrents, not pages; add a direct file URL",
+                    "this record is old media (page, e.g. YouTube): {} - xget downloads files and torrents, not pages; add a direct file URL",
                     r.url
                 ));
             }

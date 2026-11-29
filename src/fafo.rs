@@ -13,22 +13,22 @@ pub fn tuning_status() -> &'static str {
             if list.split_whitespace().any(|c| c == "bbr") {
                 "bbr available in the kernel (choice left to the system)"
             } else {
-                "without bbr in the kernel (reno/cubic) — skip, default congestion control"
+                "without bbr in the kernel (reno/cubic) - skip, default congestion control"
             }
         } else {
-            "missing /proc (container?) — skip"
+            "missing /proc (container?) - skip"
         }
     }
     #[cfg(not(target_os = "linux"))]
     {
-        return "non-Linux — TCP_CONGESTION does not apply, skip";
+        return "non-Linux - TCP_CONGESTION does not apply, skip";
     }
 }
 
 pub fn tcp_tuning_report() -> String {
     #[cfg(not(target_os = "linux"))]
     {
-        return "TCP tuning applies to Linux only — skip on this system.".to_string();
+        return "TCP tuning applies to Linux only - skip on this system.".to_string();
     }
     #[cfg(target_os = "linux")]
     {
@@ -65,9 +65,9 @@ pub fn tcp_tuning_report() -> String {
         if has_bbr && cur != "bbr" {
             out.push_str("proposal: net.ipv4.tcp_congestion_control=bbr\n");
         } else if has_bbr {
-            out.push_str("bbr already active — nothing to change.\n");
+            out.push_str("bbr already active - nothing to change.\n");
         } else {
-            out.push_str("missing bbr in the kernel — leave Reno/Cubic, not setting anything.\n");
+            out.push_str("missing bbr in the kernel - leave Reno/Cubic, not setting anything.\n");
         }
         out.push_str("proposal: net.core.rmem_max=16777216 net.core.wmem_max=16777216\n");
         out.push_str("applied only with explicit consent: `xget config --tcp-tuning --yes` (requires root, sysctl -w).");
@@ -177,14 +177,20 @@ pub async fn race_range(client: &Client, urls: &[String], range: &str) -> Option
             .header(ACCEPT_ENCODING, "identity")
     };
     if urls.len() <= 1 {
-        for _ in 0..8 {
-            let r = one(&urls[0]).send().await.ok()?;
-            if r.status() == reqwest::StatusCode::PARTIAL_CONTENT {
-                return Some(r);
-            }
-            if r.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let r = one(&urls[0]).send().await.ok()?;
+        if r.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+            return Some(r);
+        }
+        if r.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            for _ in 0..7 {
                 tokio::time::sleep(retry_after(&r)).await;
-                continue;
+                let r2 = one(&urls[0]).send().await.ok()?;
+                if r2.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+                    return Some(r2);
+                }
+                if r2.status() != reqwest::StatusCode::TOO_MANY_REQUESTS {
+                    return None;
+                }
             }
             return None;
         }

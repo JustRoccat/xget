@@ -71,7 +71,7 @@ pub fn parsed_http_url(url: &str) -> Result<url::Url> {
     match u.scheme() {
         "http" | "https" => Ok(u),
         other => bail!(
-            "xget req handles only http(s): {url} (scheme '{other}' is out of scope — ftp/smtp/imap need a dedicated client like curl or lftp)"
+            "xget req handles only http(s): {url} (scheme '{other}' is out of scope - ftp/smtp/imap need a dedicated client like curl or lftp)"
         ),
     }
 }

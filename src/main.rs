@@ -210,7 +210,14 @@ async fn via_req(url: &str, o: &request::ReqOptions) -> Result<()> {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() {
+    if let Err(e) = real_main().await {
+        eprintln!("Error: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+async fn real_main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Command::Add {
@@ -463,7 +470,7 @@ fn cmd_verify(file: PathBuf, sha256: Option<String>, blake3: Option<String>) -> 
     println!("{}  {} ({} bytes)", r.sha256, file.display(), r.size);
     println!("blake3: {}", r.blake3);
     if r.checked.is_empty() {
-        println!("(no --sha256/--blake3 given — sums above)");
+        println!("(no --sha256/--blake3 given - sums above)");
     } else {
         println!("{}: ok ({})", file.display(), r.checked.join(" + "));
     }
@@ -653,7 +660,7 @@ fn cmd_guide(page: Option<String>) -> Result<()> {
         ),
         (
             "curl",
-            "REQUEST (curl parity)\n\n  xget req <URL> — one HTTP request, like curl. Body goes to stdout\n  unless -o <FILE> is given (-o /dev/null discards it).\n\n  xget req https://example.com/f.bin > f.bin\n  xget req -d 'a=1&b=2' https://h/echo\n  xget req --json '{\"a\":1}' https://h/echo -H 'X-T: 1'\n  xget req -I -L https://example.com/f.bin (headers only, follow)\n  xget req -v https://h/ (request+response headers on stderr)\n  xget req -u me:secret -b 'a=1' -c jar.txt https://h/\n  xget req -x http://127.0.0.1:8080 -k https://self-signed/\n  xget req --max-time 10 --max-redirs 3 -L https://h/x\n\n  Non-http URLs (ftp/smtp/imap) are refused with a readable error.",
+            "REQUEST (curl parity)\n\n  xget req <URL> - one HTTP request, like curl. Body goes to stdout\n  unless -o <FILE> is given (-o /dev/null discards it).\n\n  xget req https://example.com/f.bin > f.bin\n  xget req -d 'a=1&b=2' https://h/echo\n  xget req --json '{\"a\":1}' https://h/echo -H 'X-T: 1'\n  xget req -I -L https://example.com/f.bin (headers only, follow)\n  xget req -v https://h/ (request+response headers on stderr)\n  xget req -u me:secret -b 'a=1' -c jar.txt https://h/\n  xget req -x http://127.0.0.1:8080 -k https://self-signed/\n  xget req --max-time 10 --max-redirs 3 -L https://h/x\n\n  Non-http URLs (ftp/smtp/imap) are refused with a readable error.",
         ),
         (
             "refresh",
@@ -840,7 +847,7 @@ async fn cmd_add(
             && let Some(kind) = crate::captcha::detect_captcha(&html)
         {
             println!("  captcha:    {} detected on source page", kind.label());
-            println!("  handoff:    opening {src} — solve it, xget waits up to 5 min");
+            println!("  handoff:    opening {src} - solve it, xget waits up to 5 min");
             crate::captcha::open_in_browser(src);
             let browser = captcha.clone().unwrap_or_else(|| "auto".to_string());
             match crate::captcha::wait_for_profile_cookies(
@@ -931,7 +938,7 @@ async fn cmd_add(
                     r.error = None;
                 }
                 store.save()?;
-                println!("xget #{id}: paused — resume with `xget resume {id}`");
+                println!("xget #{id}: paused - resume with `xget resume {id}`");
                 return Ok(());
             }
             let msg = e.to_string();
@@ -1125,7 +1132,7 @@ async fn cmd_add_remote(
                     r.error = None;
                 }
                 store.save()?;
-                println!("xget #{id}: paused — resume with `xget resume {id}`");
+                println!("xget #{id}: paused - resume with `xget resume {id}`");
                 return Ok(());
             }
             let msg = e.to_string();
@@ -1247,7 +1254,7 @@ async fn cmd_add_metalink(
                     r.error = None;
                 }
                 store.save()?;
-                println!("xget #{id}: paused — resume with `xget resume {id}`");
+                println!("xget #{id}: paused - resume with `xget resume {id}`");
                 return Ok(());
             }
             let msg = e.to_string();
@@ -1341,7 +1348,7 @@ async fn cmd_add_delta(
                     r.error = None;
                 }
                 store.save()?;
-                println!("xget #{id}: paused — resume with `xget resume {id}`");
+                println!("xget #{id}: paused - resume with `xget resume {id}`");
                 return Ok(());
             }
             let msg = e.to_string();
@@ -1463,7 +1470,7 @@ async fn cmd_add_torrent(
                     r.error = None;
                 }
                 store.save()?;
-                println!("xget #{id}: paused — resume with `xget resume {id}`");
+                println!("xget #{id}: paused - resume with `xget resume {id}`");
                 return Ok(());
             }
             let msg = e.to_string();
@@ -2238,7 +2245,7 @@ async fn cmd_queue(
         }
     }
     if urls.is_empty() {
-        bail!("queue is empty — provide URLs or --file with a list");
+        bail!("queue is empty - provide URLs or --file with a list");
     }
     let concurrent = concurrent.clamp(1, 16);
     let cfg = Config::load()?;
@@ -2270,7 +2277,7 @@ async fn cmd_queue(
             }
             if metalink_source(u) {
                 bail!(
-                    "metalink in queue is not supported — use `xget add {u}` (mirrors + hash need a single target)"
+                    "metalink in queue is not supported - use `xget add {u}` (mirrors + hash need a single target)"
                 );
             }
             if let Some(scheme) = remote_scheme(u) {
@@ -2495,7 +2502,7 @@ fn cmd_config(
                 Err(e) => bail!("could not apply TCP tuning: {e}"),
             }
         } else {
-            println!("(preview — nothing changed; add `--yes` to apply)");
+            println!("(preview - nothing changed; add `--yes` to apply)");
         }
         return Ok(());
     }

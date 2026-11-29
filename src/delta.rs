@@ -105,7 +105,7 @@ pub async fn delta_download(
             let remote_total = HttpInput::new(url.to_owned()).size().await.unwrap_or(None);
             if remote_total.is_some_and(|n| n != m.total) {
                 eprintln!(
-                    "xget delta: stale control (remote {n} vs control {}) — full download",
+                    "xget delta: stale control (remote {n} vs control {}) - full download",
                     m.total,
                     n = remote_total.unwrap()
                 );

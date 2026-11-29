@@ -280,7 +280,7 @@ pub async fn download_with_cookies(
             .with_context(|| format!("captcha: GET {url} failed"))?;
         let status = resp.status().as_u16();
         if status == 401 || status == 403 {
-            bail!("captcha: session rejected (HTTP {status}) — solve again");
+            bail!("captcha: session rejected (HTTP {status}) - solve again");
         }
         if status != 200 && status != 206 {
             bail!("captcha: unexpected HTTP {status} for {url}");
