@@ -127,23 +127,42 @@ pub fn parse_propfind_hrefs(xml: &str) -> Vec<String> {
     let mut out = Vec::new();
     let lower = xml.to_lowercase();
     let mut i = 0;
-    let bytes = xml.as_bytes();
-    while let Some(pos) = lower[i..].find("<href") {
-        let start = i + pos;
-        let Some(gt) = xml[start..].find('>') else {
+    while let Some(rel) = lower[i..].find('<') {
+        let start = i + rel;
+        let Some(gt_rel) = xml[start..].find('>') else {
             break;
         };
-        let open_end = start + gt + 1;
-        let rest_lower = &lower[open_end..];
-        let Some(close) = rest_lower.find("</href") else {
+        let tag = &lower[start + 1..start + gt_rel];
+        let name = tag.split_whitespace().next().unwrap_or("");
+        let is_href = name == "href" || name.ends_with(":href");
+        if !is_href || name.starts_with('/') {
+            i = start + 1;
+            continue;
+        }
+        let open_end = start + gt_rel + 1;
+        let mut j = open_end;
+        let mut found: Option<usize> = None;
+        while let Some(crel) = lower[j..].find("</") {
+            let cs = j + crel;
+            let Some(cgt) = xml[cs..].find('>') else {
+                break;
+            };
+            let ctag = &lower[cs + 2..cs + cgt];
+            let cname = ctag.split_whitespace().next().unwrap_or("");
+            if cname == "href" || cname.ends_with(":href") {
+                found = Some(cs);
+                break;
+            }
+            j = cs + 2;
+        }
+        let Some(close) = found else {
             break;
         };
-        let value = xml[open_end..open_end + close].trim().to_string();
+        let value = xml[open_end..close].trim().to_string();
         if !value.is_empty() {
             out.push(value);
         }
-        i = open_end + close + 7;
-        let _ = bytes.len();
+        i = close + 1;
     }
     out.sort();
     out.dedup();
@@ -359,6 +378,9 @@ mod tests {
         let xml = r#"<?xml version="1.0"?><multistatus xmlns="DAV:"><response><href>/files/</href></response><response><href>/files/a.bin</href></response><response><HREF>/files/b.bin</HREF></response></multistatus>"#;
         let h = parse_propfind_hrefs(xml);
         assert_eq!(h, vec!["/files/", "/files/a.bin", "/files/b.bin"]);
+        let xml_ns = r#"<?xml version="1.0"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>/files/c.bin</D:href></D:response><d:response><d:href>/files/d.bin</d:href></d:response><D:response><D:href>/files/c.bin</D:href></D:response></D:multistatus>"#;
+        let h_ns = parse_propfind_hrefs(xml_ns);
+        assert_eq!(h_ns, vec!["/files/c.bin", "/files/d.bin"]);
         assert_eq!(getcontentlength_of("<a><getcontentlength>42</getcontentlength></a>"), Some(42));
         assert!(is_collection_xml("<x><collection/></x>"));
         assert!(!is_collection_xml("<x><file/></x>"));

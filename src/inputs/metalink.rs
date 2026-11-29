@@ -225,56 +225,74 @@ impl MetalinkInput {
             ),
             _ => bail!("metalink input needs Operation::Download"),
         };
-        let Some((primary, rest)) = ml.urls.split_first() else {
+        let mut all_urls = ml.urls.clone();
+        all_urls.extend(extra_mirrors);
+        let Some((first, _)) = all_urls.split_first() else {
             bail!("metalink has no URLs");
         };
-        let mut mirrors = rest.to_vec();
-        mirrors.extend(extra_mirrors);
-        let http = HttpInput::new(primary.clone());
-        let hop = Operation::Download(crate::engine::DownloadParams {
-            connections: conns,
-            speed_limit_bps: limit,
-            retries,
-            mirrors,
-            allow_h3,
-            auto_mirror,
-            proxy,
-});
-        let sum = http.download(&hop, out).await?;
-        if let Some(expect) = ml.size
-            && sum.total_bytes != expect
-        {
-            bail!(
-                "metalink size mismatch: got {} bytes, expected {expect}",
-                sum.total_bytes
-            );
-        }
-        if let Some(expect) = ml.sha256.as_deref() {
-            let target = match out {
-                Output::File(p) => p.clone(),
-                _ => bail!("metalink input writes to Output::File only (use -o <PATH>)"),
-            };
-            let got = sha256_file(&target)?;
-            if !got.eq_ignore_ascii_case(expect.trim()) {
-                bail!(
-                    "metalink sha256 mismatch for {}:\n  got      {got}\n  expected {expect}",
-                    target.display()
-                );
+        let _ = first;
+        let mut last_err: Option<anyhow::Error> = None;
+        for (idx, primary) in all_urls.iter().enumerate() {
+            let mirrors: Vec<String> = all_urls
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != idx)
+                .map(|(_, u)| u.clone())
+                .collect();
+            let http = HttpInput::new(primary.clone());
+            let hop = Operation::Download(crate::engine::DownloadParams {
+                connections: conns,
+                speed_limit_bps: limit,
+                retries,
+                mirrors,
+                allow_h3,
+                auto_mirror,
+                proxy: proxy.clone(),
+            });
+            match http.download(&hop, out).await {
+                Ok(sum) => {
+                    if let Some(expect) = ml.size
+                        && sum.total_bytes != expect
+                    {
+                        bail!(
+                            "metalink size mismatch: got {} bytes, expected {expect}",
+                            sum.total_bytes
+                        );
+                    }
+                    if let Some(expect) = ml.sha256.as_deref() {
+                        let target = match out {
+                            Output::File(p) => p.clone(),
+                            _ => bail!("metalink input writes to Output::File only (use -o <PATH>)"),
+                        };
+                        let got = sha256_file(&target)?;
+                        if !got.eq_ignore_ascii_case(expect.trim()) {
+                            bail!(
+                                "metalink sha256 mismatch for {}:\n  got      {got}\n  expected {expect}",
+                                target.display()
+                            );
+                        }
+                    } else if let Some(expect) = ml.sha512.as_deref() {
+                        let target = match out {
+                            Output::File(p) => p.clone(),
+                            _ => bail!("metalink input writes to Output::File only (use -o <PATH>)"),
+                        };
+                        let got = sha512_file(&target)?;
+                        if !got.eq_ignore_ascii_case(expect.trim()) {
+                            bail!(
+                                "metalink sha512 mismatch for {}:\n  got      {got}\n  expected {expect}",
+                                target.display()
+                            );
+                        }
+                    }
+                    return Ok(sum);
+                }
+                Err(e) => {
+                    last_err = Some(e);
+                    continue;
+                }
             }
-        } else if let Some(expect) = ml.sha512.as_deref() {
-            let target = match out {
-                Output::File(p) => p.clone(),
-                _ => bail!("metalink input writes to Output::File only (use -o <PATH>)"),
-            };
-            let got = sha512_file(&target)?;
-            if !got.eq_ignore_ascii_case(expect.trim()) {
-                bail!(
-                    "metalink sha512 mismatch for {}:\n  got      {got}\n  expected {expect}",
-                    target.display()
-                );
-            }
         }
-        Ok(sum)
+        Err(last_err.unwrap_or_else(|| anyhow::anyhow!("metalink has no URLs")))
     }
 }
 

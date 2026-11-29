@@ -142,32 +142,46 @@ pub fn join_parts(source: &Path, dest: &Path) -> Result<u64> {
     pb.set_style(crate::engine::total_style());
     pb.set_message("join");
     use std::io::Write;
+    let tmp = dest.with_extension("xget-join-tmp");
     let mut out =
-        std::fs::File::create(dest).with_context(|| format!("cannot write {}", dest.display()))?;
-    let mut bytes = 0u64;
-    for c in &plan.chunks {
-        let data =
-            std::fs::read(&c.path).with_context(|| format!("cannot read {}", c.path.display()))?;
-        if let Some(expect) = c.sha256.as_deref()
-            && !hash_eq(&sha256_hex(&data), expect)
-        {
-            bail!(
-                "chunk {} failed sha256 check (file changed?):\n  got      {}\n  expected {expect}",
-                c.path.display(),
-                sha256_hex(&data)
-            );
+        std::fs::File::create(&tmp).with_context(|| format!("cannot write {}", tmp.display()))?;
+    let res: Result<u64> = (|| {
+        let mut bytes = 0u64;
+        for c in &plan.chunks {
+            let data = std::fs::read(&c.path)
+                .with_context(|| format!("cannot read {}", c.path.display()))?;
+            if let Some(expect) = c.sha256.as_deref()
+                && !hash_eq(&sha256_hex(&data), expect)
+            {
+                bail!(
+                    "chunk {} failed sha256 check (file changed?):\n  got      {}\n  expected {expect}",
+                    c.path.display(),
+                    sha256_hex(&data)
+                );
+            }
+            out.write_all(&data)?;
+            bytes += data.len() as u64;
+            pb.inc(data.len() as u64);
         }
-        out.write_all(&data)?;
-        bytes += data.len() as u64;
-        pb.inc(data.len() as u64);
-    }
-    out.flush()?;
+        out.flush()?;
+        if let Some(expect_total) = plan.total
+            && bytes != expect_total
+        {
+            bail!("size mismatch after join: got {bytes}, expected {expect_total}");
+        }
+        Ok(bytes)
+    })();
+    drop(out);
     pb.finish_and_clear();
-    if let Some(expect_total) = plan.total
-        && bytes != expect_total
-    {
-        bail!("size mismatch after join: got {bytes}, expected {expect_total}");
-    }
+    let bytes = match res {
+        Ok(b) => b,
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
+    };
+    std::fs::rename(&tmp, dest)
+        .with_context(|| format!("cannot rename {} to {}", tmp.display(), dest.display()))?;
     Ok(bytes)
 }
 

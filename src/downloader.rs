@@ -257,22 +257,35 @@ pub async fn run_download(url: &str, out_path: &Path, opts: &DownloadOptions) ->
 
     let client = make_client_with(opts.proxy.as_deref())?;
     fafo::prefetch_dns(url).await;
-    if let Ok(head) = tokio::time::timeout(
-        Duration::from_secs(10),
-        client
-            .head(url)
-            .header(reqwest::header::ACCEPT_ENCODING, "identity")
-            .send(),
-    )
-    .await
-        && let Ok(resp) = head
-        && resp.status().is_client_error()
-    {
-        let code = resp.status();
-        anyhow::bail!("server responded {code} (not retrying)");
+    let url_owned = url.to_string();
+    let explicit_probe = tokio::time::timeout(
+        Duration::from_secs(3),
+        filter_mirrors(&client, &opts.mirrors, None),
+    );
+    let primary_probe = tokio::time::timeout(
+        Duration::from_secs(3),
+        probe(&client, &url_owned, opts.allow_h3),
+    );
+    let (early_mirrors, primary_res) = tokio::join!(explicit_probe, primary_probe);
+    let early_mirrors = early_mirrors.unwrap_or_default();
+    let (mut total, mut ranges, _h3_won) = primary_res.unwrap_or((None, false, false));
+    let mut primary_url = url.to_string();
+    if total.is_none() && !early_mirrors.is_empty() {
+        primary_url = early_mirrors[0].clone();
+        let (t2, r2, _) =
+            tokio::time::timeout(Duration::from_secs(10), probe(&client, &primary_url, opts.allow_h3))
+                .await
+                .unwrap_or((None, false, false));
+        total = t2;
+        ranges = r2;
     }
-    let (total, ranges, _h3_won) = probe(&client, url, opts.allow_h3).await;
-    let mut explicit = filter_mirrors(&client, &opts.mirrors, total).await;
+    let mut explicit =
+        tokio::time::timeout(Duration::from_secs(10), filter_mirrors(&client, &opts.mirrors, total))
+            .await
+            .unwrap_or_default();
+    if early_mirrors.len() > explicit.len() {
+        explicit = early_mirrors;
+    }
     let mut auto = Vec::new();
     if opts.auto_mirror {
         let cands = auto_candidates(url);
@@ -297,16 +310,24 @@ pub async fn run_download(url: &str, out_path: &Path, opts: &DownloadOptions) ->
         }
     }
 
+    let effective_url: &str = if primary_url == url { url } else { &primary_url };
     let n = opts.connections.clamp(1, ADAPTIVE_MAX);
     if ranges && total.is_some_and(|t| t >= MIN_SEGMENTED_BYTES) && n > 1 {
         let total = total.unwrap();
         if total >= 8 * THROTTLE_PROBE_BYTES {
-            let throttled = throttle_probe(&client, url, total).await;
+            let throttled = throttle_probe(&client, effective_url, total).await;
             if !throttled {
                 eprintln!("  mode:       single-stream (no per-connection throttle detected)");
-                let total_written =
-                    single_stream(&client, url, &mirrors, out_path, Some(total), ranges, opts)
-                        .await?;
+                let total_written = single_stream(
+                    &client,
+                    effective_url,
+                    &mirrors,
+                    out_path,
+                    Some(total),
+                    ranges,
+                    opts,
+                )
+                .await?;
                 let secs = started.elapsed().as_secs_f64();
                 return Ok(Summary {
                     total_bytes: total_written,
@@ -318,7 +339,7 @@ pub async fn run_download(url: &str, out_path: &Path, opts: &DownloadOptions) ->
             eprintln!("  mode:       segmented x{n} (per-connection throttle detected)");
         }
         let effective = opts.clone();
-        segmented(&client, url, &mirrors, out_path, total, n, &effective).await?;
+        segmented(&client, effective_url, &mirrors, out_path, total, n, &effective).await?;
         let secs = started.elapsed().as_secs_f64();
         return Ok(Summary {
             total_bytes: total,
@@ -328,7 +349,7 @@ pub async fn run_download(url: &str, out_path: &Path, opts: &DownloadOptions) ->
         });
     }
     let total_written =
-        single_stream(&client, url, &mirrors, out_path, total, ranges, opts).await?;
+        single_stream(&client, effective_url, &mirrors, out_path, total, ranges, opts).await?;
     Ok(Summary {
         total_bytes: total_written,
         elapsed_secs: started.elapsed().as_secs_f64(),
@@ -401,7 +422,7 @@ async fn timed_range(client: &Client, url: &str, start: u64, len: u64) -> Option
 async fn probe(client: &Client, url: &str, allow_h3: bool) -> (Option<u64>, bool, bool) {
     let head_fut = async {
         match tokio::time::timeout(
-            Duration::from_secs(15),
+            Duration::from_secs(5),
             client
                 .head(url)
                 .header(reqwest::header::ACCEPT_ENCODING, "identity")
@@ -427,7 +448,7 @@ async fn probe(client: &Client, url: &str, allow_h3: bool) -> (Option<u64>, bool
     };
     let range_fut = async {
         match tokio::time::timeout(
-            Duration::from_secs(15),
+            Duration::from_secs(5),
             client
                 .get(url)
                 .header(RANGE, "bytes=0-0")
@@ -451,7 +472,7 @@ async fn probe(client: &Client, url: &str, allow_h3: bool) -> (Option<u64>, bool
                             .and_then(|s| s.trim().parse::<u64>().ok())
                             .map(|l| l + 1);
                     }
-                    let _ = tokio::time::timeout(Duration::from_secs(15), resp.bytes()).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(5), resp.bytes()).await;
                     (total, true)
                 } else if resp.status().is_success() {
                     let total = resp
@@ -508,14 +529,24 @@ async fn timed_mirror_check(
     .await
     .ok()?
     .ok()?;
-    if r.status() != StatusCode::PARTIAL_CONTENT {
-        return None;
-    }
     let mt = r
         .headers()
         .get(CONTENT_RANGE)
         .and_then(|v| v.to_str().ok())
-        .and_then(parse_total_from_content_range);
+        .and_then(parse_total_from_content_range)
+        .or_else(|| {
+            if r.status() == StatusCode::OK {
+                r.headers()
+                    .get(CONTENT_LENGTH)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+            } else {
+                None
+            }
+        });
+    if r.status() != StatusCode::PARTIAL_CONTENT && r.status() != StatusCode::OK {
+        return None;
+    }
     let _ = tokio::time::timeout(Duration::from_secs(15), r.bytes()).await;
     let dt = t0.elapsed();
     match (total, mt) {
@@ -1316,13 +1347,14 @@ async fn single_stream(
         .chain(mirrors.iter().map(String::as_str))
         .collect();
     let mut attempt = 0u32;
+    let mut src_idx = 0usize;
     loop {
         if pause_requested(out_path) {
             bar.abandon_with_message("paused");
             mp.clear().ok();
             bail!("__XGET_PAUSED__");
         }
-        let src = sources[(attempt as usize) % sources.len()];
+        let src = sources[src_idx % sources.len()];
         let mut req = client.get(src);
         if allow_compression {
             req = req.header(reqwest::header::ACCEPT_ENCODING, "zstd, gzip, br, deflate");
@@ -1334,16 +1366,19 @@ async fn single_stream(
         } else {
             req
         };
-        let resp = match req.send().await {
-            Ok(r) => r,
-            Err(e) => {
-                attempt += 1;
-                if attempt > opts.retries {
-                    bar.abandon_with_message("error");
-                    mp.clear().ok();
-                    return Err(anyhow!("connection error: {e}"));
+        let resp = match tokio::time::timeout(Duration::from_secs(30), req.send()).await {
+            Ok(Ok(r)) => r,
+            _ => {
+                src_idx += 1;
+                if src_idx % sources.len() == 0 {
+                    attempt += 1;
+                    if attempt > opts.retries {
+                        bar.abandon_with_message("error");
+                        mp.clear().ok();
+                        return Err(anyhow!("all sources failed for {url}"));
+                    }
+                    backoff(attempt).await;
                 }
-                backoff(attempt).await;
                 continue;
             }
         };
@@ -1355,19 +1390,37 @@ async fn single_stream(
             bar.set_position(0);
         } else if !code.is_success() && code != StatusCode::PARTIAL_CONTENT {
             if code.is_client_error() {
+                if sources.len() > 1 {
+                    src_idx += 1;
+                    if src_idx % sources.len() == 0 {
+                        attempt += 1;
+                        if attempt > opts.retries {
+                            bar.abandon_with_message("error");
+                            mp.clear().ok();
+                            bail!("server responded {code} (not retrying)");
+                        }
+                        backoff(attempt).await;
+                    }
+                    continue;
+                }
                 bar.abandon_with_message("error");
                 mp.clear().ok();
                 bail!("server responded {code} (not retrying)");
             }
-            attempt += 1;
-            if attempt > opts.retries {
-                bar.abandon_with_message("error");
-                mp.clear().ok();
-                bail!("server responded {code}");
+            src_idx += 1;
+            if src_idx % sources.len() == 0 {
+                attempt += 1;
+                if attempt > opts.retries {
+                    bar.abandon_with_message("error");
+                    mp.clear().ok();
+                    bail!("server responded {code}");
+                }
+                backoff(attempt).await;
             }
-            backoff(attempt).await;
             continue;
         }
+        src_idx = 0;
+        attempt = 0;
 
         let mut file = tokio::fs::OpenOptions::new()
             .create(true)

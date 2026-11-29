@@ -165,6 +165,17 @@ impl Input for FtpInput {
                         pb.finish_and_clear();
                         return Err(e);
                     }
+                    let msg = e.to_string();
+                    let fatal = msg.contains("(reply 530")
+                        || msg.contains("(reply 550")
+                        || msg.contains("login failed")
+                        || msg.contains("USER refused")
+                        || msg.contains("RETR refused")
+                        || msg.contains("greeting refused");
+                    if fatal {
+                        pb.finish_and_clear();
+                        return Err(e);
+                    }
                     if attempt >= retries {
                         pb.finish_and_clear();
                         return Err(e);
