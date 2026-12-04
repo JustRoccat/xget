@@ -1,4 +1,3 @@
-
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
@@ -365,15 +364,14 @@ impl S3Input {
     }
 }
 
-
 fn sha256_hex(data: &[u8]) -> String {
     hex(&Sha256::digest(data))
 }
 
-fn hmac_sha256(key: &[u8], data: &str) -> Vec<u8> {
-    let mut m = Hmac::<Sha256>::new_from_slice(key).expect("hmac takes any key");
+fn hmac_sha256(key: &[u8], data: &str) -> Result<Vec<u8>> {
+    let mut m = Hmac::<Sha256>::new_from_slice(key).context("hmac init failed")?;
     m.update(data.as_bytes());
-    m.finalize().into_bytes().to_vec()
+    Ok(m.finalize().into_bytes().to_vec())
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -461,11 +459,11 @@ fn sign_request(
         "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
         sha256_hex(canonical_req.as_bytes())
     );
-    let k_date = hmac_sha256(format!("AWS4{}", cfg.secret).as_bytes(), &date);
-    let k_region = hmac_sha256(&k_date, &cfg.region);
-    let k_service = hmac_sha256(&k_region, "s3");
-    let k_sign = hmac_sha256(&k_service, "aws4_request");
-    let sig = hex(&hmac_sha256(&k_sign, &to_sign));
+    let k_date = hmac_sha256(format!("AWS4{}", cfg.secret).as_bytes(), &date)?;
+    let k_region = hmac_sha256(&k_date, &cfg.region)?;
+    let k_service = hmac_sha256(&k_region, "s3")?;
+    let k_sign = hmac_sha256(&k_service, "aws4_request")?;
+    let sig = hex(&hmac_sha256(&k_sign, &to_sign)?);
     let auth = format!(
         "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed_list}, Signature={sig}",
         cfg.access
@@ -480,6 +478,7 @@ fn short_file(p: &Path) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::engine::{DownloadParams, Operation, Output};
@@ -629,7 +628,7 @@ mod tests {
         let op = Operation::Download(DownloadParams {
             retries: 2,
             ..Default::default()
-});
+        });
         input
             .download(&op, &Output::File(target.clone()))
             .await

@@ -1,4 +1,3 @@
-
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -7,6 +6,50 @@ use anyhow::{Context, Result};
 
 use crate::config::{format_bytes, format_duration_precise, format_speed};
 
+#[derive(Debug)]
+pub enum XgetErr {
+    Paused,
+    Interrupted,
+}
+
+impl std::fmt::Display for XgetErr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Paused => write!(f, "__XGET_PAUSED__"),
+            Self::Interrupted => write!(
+                f,
+                "interrupted (Ctrl-C) - download can be resumed with `resume`"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for XgetErr {}
+
+pub fn paused() -> anyhow::Error {
+    anyhow::Error::new(XgetErr::Paused)
+}
+
+pub fn interrupted() -> anyhow::Error {
+    anyhow::Error::new(XgetErr::Interrupted)
+}
+
+pub fn is_paused(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        c.downcast_ref::<XgetErr>()
+            .is_some_and(|x| matches!(x, XgetErr::Paused))
+            || c.to_string() == "__XGET_PAUSED__"
+    })
+}
+
+#[allow(dead_code)]
+pub fn is_interrupted(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        c.downcast_ref::<XgetErr>()
+            .is_some_and(|x| matches!(x, XgetErr::Interrupted))
+            || c.to_string().contains("Ctrl-C")
+    })
+}
 
 #[allow(dead_code)]
 pub trait Input: Send + Sync {
@@ -16,7 +59,6 @@ pub trait Input: Send + Sync {
     async fn read_range(&self, offset: u64, len: u64) -> Result<Vec<u8>>;
     async fn download(&self, op: &Operation, out: &Output) -> Result<EngineSummary>;
 }
-
 
 #[derive(Debug, Clone, Default)]
 pub struct DownloadParams {
@@ -63,7 +105,6 @@ impl Operation {
         Self::Download(p)
     }
 }
-
 
 #[derive(Debug, Clone)]
 pub enum Output {
@@ -112,7 +153,6 @@ impl Output {
     }
 }
 
-
 #[derive(Debug, Clone, Default)]
 pub struct EngineSummary {
     pub total_bytes: u64,
@@ -136,7 +176,6 @@ impl EngineSummary {
 pub async fn run_input<I: Input>(input: &I, op: &Operation, out: &Output) -> Result<EngineSummary> {
     input.download(op, out).await
 }
-
 
 pub struct Limiter {
     bps: u64,
@@ -169,18 +208,16 @@ impl Limiter {
     }
 }
 
-
 pub async fn backoff(attempt: u32) {
     let ms = 500u64.saturating_mul(1 << attempt.min(5)) + attempt as u64 * 120;
     tokio::time::sleep(Duration::from_millis(ms.min(15_000))).await;
 }
 
-
 pub fn total_style() -> indicatif::ProgressStyle {
     indicatif::ProgressStyle::with_template(
         "{msg} [{bar:32.cyan/blue}] {bytes}/{total_bytes} ({bytes_per_sec}, eta {eta})",
     )
-    .unwrap()
+    .unwrap_or_else(|_| indicatif::ProgressStyle::default_bar())
     .progress_chars("=>-")
 }
 
@@ -188,12 +225,13 @@ pub fn seg_style() -> indicatif::ProgressStyle {
     indicatif::ProgressStyle::with_template(
         "  seg {msg} [{bar:28.green/yellow}] {bytes}/{total_bytes} ({bytes_per_sec})",
     )
-    .unwrap()
+    .unwrap_or_else(|_| indicatif::ProgressStyle::default_bar())
     .progress_chars("=>-")
 }
 
 pub fn spinner_style() -> indicatif::ProgressStyle {
-    indicatif::ProgressStyle::with_template("{msg} {spinner} {bytes} ({bytes_per_sec})").unwrap()
+    indicatif::ProgressStyle::with_template("{msg} {spinner} {bytes} ({bytes_per_sec})")
+        .unwrap_or_else(|_| indicatif::ProgressStyle::default_spinner())
 }
 
 pub fn short_name(p: &std::path::Path) -> String {
@@ -201,7 +239,6 @@ pub fn short_name(p: &std::path::Path) -> String {
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| p.to_string_lossy().to_string())
 }
-
 
 pub fn hash_range(path: &std::path::Path, start: u64, len: u64) -> Option<String> {
     use std::io::{Read, Seek};
@@ -226,14 +263,15 @@ pub fn hash_range(path: &std::path::Path, start: u64, len: u64) -> Option<String
     Some(hasher.finalize().to_hex().to_string())
 }
 
-
 pub fn save_json<T: serde::Serialize>(path: &std::path::Path, v: &T) {
+    // Best-effort sidecar: resume works without it, so never fail the download for a cache write.
     if let Ok(raw) = serde_json::to_string_pretty(v) {
         let _ = std::fs::write(path, raw);
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

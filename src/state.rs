@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use anyhow::{Context, Result};
 use chrono::Local;
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -118,7 +120,7 @@ fn lock_path_for(state: &PathBuf) -> PathBuf {
     PathBuf::from(s)
 }
 
-fn acquire_state_lock(state: &PathBuf) {
+fn acquire_state_lock(state: &PathBuf) -> Result<()> {
     let lock = lock_path_for(state);
     for _ in 0..100 {
         if let Ok(md) = std::fs::metadata(&lock) {
@@ -133,10 +135,11 @@ fn acquire_state_lock(state: &PathBuf) {
             .create_new(true)
             .open(&lock)
         {
-            Ok(_) => return,
+            Ok(_) => return Ok(()),
             Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
         }
     }
+    anyhow::bail!("state file is locked: {}", lock_path_for(state).display())
 }
 
 fn release_state_lock(state: &PathBuf) {
@@ -197,7 +200,7 @@ impl Store {
 
     pub fn save(&self) -> Result<()> {
         let path = self.path.clone();
-        acquire_state_lock(&path);
+        acquire_state_lock(&path)?;
         let res = self.save_locked();
         release_state_lock(&path);
         res
@@ -210,8 +213,31 @@ impl Store {
         }
         let tmp = self.path.with_extension("json.tmp");
         let raw = serde_json::to_string_pretty(&self.db)?;
-        std::fs::write(&tmp, raw)?;
-        std::fs::rename(&tmp, &self.path)?;
+        {
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(&tmp)
+                .with_context(|| format!("cannot write {}", tmp.display()))?;
+            f.write_all(raw.as_bytes())
+                .with_context(|| format!("cannot write {}", tmp.display()))?;
+            f.sync_all()
+                .with_context(|| format!("cannot sync {}", tmp.display()))?;
+            #[cfg(unix)]
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))
+                .with_context(|| format!("cannot chmod {}", tmp.display()))?;
+        }
+        std::fs::rename(&tmp, &self.path)
+            .with_context(|| format!("cannot save {}", self.path.display()))?;
+        if let Some(parent) = self.path.parent()
+            && let Ok(dir) = std::fs::File::open(parent)
+        {
+            let _ = dir.sync_all();
+        }
+        #[cfg(unix)]
+        let _ = std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o600));
         Ok(())
     }
 
@@ -220,7 +246,7 @@ impl Store {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        acquire_state_lock(&path);
+        acquire_state_lock(&path)?;
         let res = (|| -> Result<R> {
             let mut store = Store::load_nolock()?;
             let out = f(&mut store);

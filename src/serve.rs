@@ -1,4 +1,3 @@
-
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -234,7 +233,7 @@ fn plain(status: StatusCode, msg: &str) -> Response {
         .status(status)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .body(Body::from(msg.to_string()))
-        .unwrap()
+        .unwrap_or_else(|_| Response::new(Body::from(msg.to_string())))
 }
 
 fn html(status: StatusCode, body: String, is_head: bool) -> Response {
@@ -249,9 +248,10 @@ fn html(status: StatusCode, body: String, is_head: bool) -> Response {
     let bb = if is_head {
         Body::empty()
     } else {
-        Body::from(body)
+        Body::from(body.clone())
     };
-    b.body(bb).unwrap()
+    b.body(bb)
+        .unwrap_or_else(|_| Response::new(Body::from(body)))
 }
 
 fn listing_html(root: &Path, dir: &Path, req_path: &str) -> String {
@@ -350,6 +350,7 @@ fn encode_segment(s: &str) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 

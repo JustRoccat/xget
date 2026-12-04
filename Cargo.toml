@@ -37,6 +37,9 @@ url = "2"
 default = []
 http3 = ["reqwest/http3"]
 
+[lints.clippy]
+unwrap_used = "deny"
+
 [profile.release]
 lto = true
 codegen-units = 1

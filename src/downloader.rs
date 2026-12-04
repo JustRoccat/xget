@@ -59,7 +59,6 @@ pub struct Summary {
     pub mirrors: Vec<String>,
 }
 
-
 pub fn part_path(out: &Path) -> PathBuf {
     let mut s = out.as_os_str().to_owned();
     s.push(".part");
@@ -225,7 +224,6 @@ pub fn resolve_output(
     Ok(download_dir.join(filename_from_url(url)))
 }
 
-
 fn make_client_with(proxy: Option<&str>) -> Result<Client> {
     let mut b = Client::builder()
         .user_agent("xget/0.1 (+https://github.com/JustRoccat/xget)")
@@ -239,7 +237,9 @@ fn make_client_with(proxy: Option<&str>) -> Result<Client> {
     }
     b.build().context("cannot create HTTP client")
 }
-fn make_client() -> Result<Client> { make_client_with(None) }
+fn make_client() -> Result<Client> {
+    make_client_with(None)
+}
 
 fn parse_total_from_content_range(v: &str) -> Option<u64> {
     v.rsplit('/').next()?.trim().parse::<u64>().ok()
@@ -248,7 +248,6 @@ fn parse_total_from_content_range(v: &str) -> Option<u64> {
 fn pause_requested(out: &Path) -> bool {
     pause_sentinel(out).exists()
 }
-
 
 pub async fn run_download(url: &str, out_path: &Path, opts: &DownloadOptions) -> Result<Summary> {
     let started = Instant::now();
@@ -272,17 +271,21 @@ pub async fn run_download(url: &str, out_path: &Path, opts: &DownloadOptions) ->
     let mut primary_url = url.to_string();
     if total.is_none() && !early_mirrors.is_empty() {
         primary_url = early_mirrors[0].clone();
-        let (t2, r2, _) =
-            tokio::time::timeout(Duration::from_secs(10), probe(&client, &primary_url, opts.allow_h3))
-                .await
-                .unwrap_or((None, false, false));
+        let (t2, r2, _) = tokio::time::timeout(
+            Duration::from_secs(10),
+            probe(&client, &primary_url, opts.allow_h3),
+        )
+        .await
+        .unwrap_or((None, false, false));
         total = t2;
         ranges = r2;
     }
-    let mut explicit =
-        tokio::time::timeout(Duration::from_secs(10), filter_mirrors(&client, &opts.mirrors, total))
-            .await
-            .unwrap_or_default();
+    let mut explicit = tokio::time::timeout(
+        Duration::from_secs(10),
+        filter_mirrors(&client, &opts.mirrors, total),
+    )
+    .await
+    .unwrap_or_default();
     if early_mirrors.len() > explicit.len() {
         explicit = early_mirrors;
     }
@@ -310,10 +313,14 @@ pub async fn run_download(url: &str, out_path: &Path, opts: &DownloadOptions) ->
         }
     }
 
-    let effective_url: &str = if primary_url == url { url } else { &primary_url };
+    let effective_url: &str = if primary_url == url {
+        url
+    } else {
+        &primary_url
+    };
     let n = opts.connections.clamp(1, ADAPTIVE_MAX);
     if ranges && total.is_some_and(|t| t >= MIN_SEGMENTED_BYTES) && n > 1 {
-        let total = total.unwrap();
+        let total = total.context("missing total for segmented download")?;
         if total >= 8 * THROTTLE_PROBE_BYTES {
             let throttled = throttle_probe(&client, effective_url, total).await;
             if !throttled {
@@ -339,7 +346,16 @@ pub async fn run_download(url: &str, out_path: &Path, opts: &DownloadOptions) ->
             eprintln!("  mode:       segmented x{n} (per-connection throttle detected)");
         }
         let effective = opts.clone();
-        segmented(&client, effective_url, &mirrors, out_path, total, n, &effective).await?;
+        segmented(
+            &client,
+            effective_url,
+            &mirrors,
+            out_path,
+            total,
+            n,
+            &effective,
+        )
+        .await?;
         let secs = started.elapsed().as_secs_f64();
         return Ok(Summary {
             total_bytes: total,
@@ -348,8 +364,16 @@ pub async fn run_download(url: &str, out_path: &Path, opts: &DownloadOptions) ->
             mirrors,
         });
     }
-    let total_written =
-        single_stream(&client, effective_url, &mirrors, out_path, total, ranges, opts).await?;
+    let total_written = single_stream(
+        &client,
+        effective_url,
+        &mirrors,
+        out_path,
+        total,
+        ranges,
+        opts,
+    )
+    .await?;
     Ok(Summary {
         total_bytes: total_written,
         elapsed_secs: started.elapsed().as_secs_f64(),
@@ -637,7 +661,6 @@ pub fn auto_candidates(url: &str) -> Vec<String> {
     out
 }
 
-
 #[allow(clippy::too_many_arguments)]
 async fn segmented(
     client: &Client,
@@ -784,7 +807,9 @@ async fn segmented(
             if flush_stop_w.load(std::sync::atomic::Ordering::Relaxed) {
                 break;
             }
-            let snapshot: Vec<SegState> = flush_shared.lock().unwrap().clone();
+            let Ok(snapshot) = flush_shared.lock().map(|g| g.clone()) else {
+                break;
+            };
             save_sidecar(&flush_meta, &flush_url, Some(total), &snapshot);
         }
     });
@@ -795,7 +820,10 @@ async fn segmented(
     let mut bar_of: HashMap<usize, ProgressBar> = HashMap::new();
     let mut handles = Vec::with_capacity(ceiling);
     {
-        let segs0 = shared.lock().unwrap().clone();
+        let segs0 = shared
+            .lock()
+            .map_err(|e| anyhow!("segment state poisoned: {e}"))?
+            .clone();
         for (i, s) in segs0.iter().enumerate() {
             let seg_len = s.end.saturating_sub(s.start);
             if s.done >= seg_len {
@@ -849,7 +877,9 @@ async fn segmented(
             }
             rounds += 1;
             let (cur_done, unfinished, _biggest) = {
-                let segs = shared.lock().unwrap();
+                let segs = shared
+                    .lock()
+                    .map_err(|e| anyhow!("segment state poisoned: {e}"))?;
                 let mut done = 0u64;
                 let mut unfin = 0usize;
                 let mut big: Option<(usize, u64)> = None;
@@ -896,7 +926,9 @@ async fn segmented(
                 let target = (unfinished * 2).max(unfinished + 1).min(ceiling);
                 for _ in 0..ADAPTIVE_MAX {
                     let (unfin_now, cand) = {
-                        let segs = shared.lock().unwrap();
+                        let segs = shared
+                            .lock()
+                            .map_err(|e| anyhow!("segment state poisoned: {e}"))?;
                         let mut unfin = 0usize;
                         let mut big: Option<(usize, u64)> = None;
                         for (i, s) in segs.iter().enumerate() {
@@ -920,7 +952,9 @@ async fn segmented(
                         break;
                     };
                     let split = {
-                        let mut segs = shared.lock().unwrap();
+                        let mut segs = shared
+                            .lock()
+                            .map_err(|e| anyhow!("segment state poisoned: {e}"))?;
                         if bi >= segs.len() {
                             None
                         } else {
@@ -1010,7 +1044,10 @@ async fn segmented(
     flush_handle.abort();
 
     {
-        let snapshot: Vec<SegState> = shared.lock().unwrap().clone();
+        let snapshot: Vec<SegState> = shared
+            .lock()
+            .map_err(|e| anyhow!("segment state poisoned: {e}"))?
+            .clone();
         save_sidecar(&meta, url, Some(total), &snapshot);
     }
 
@@ -1018,9 +1055,14 @@ async fn segmented(
         Ok(()) => {
             if pause_requested(out_path) {
                 total_bar.abandon_with_message("paused");
-                bail!("__XGET_PAUSED__");
+                return Err(engine::paused());
             }
-            let got: u64 = shared.lock().unwrap().iter().map(|s| s.done).sum();
+            let got: u64 = shared
+                .lock()
+                .map_err(|e| anyhow!("segment state poisoned: {e}"))?
+                .iter()
+                .map(|s| s.done)
+                .sum();
             if got < total {
                 total_bar.abandon_with_message("incomplete");
                 bail!(
@@ -1035,7 +1077,7 @@ async fn segmented(
             Ok(())
         }
         Err(e) => {
-            if e.to_string() == "__XGET_PAUSED__" {
+            if engine::is_paused(&e) {
                 total_bar.abandon_with_message("paused");
             } else {
                 total_bar.abandon_with_message("error");
@@ -1064,10 +1106,12 @@ async fn fetch_segment(
     let mut attempt: u32 = 0;
     loop {
         if pause_requested(&out_path) {
-            bail!("__XGET_PAUSED__");
+            return Err(engine::paused());
         }
         let (start, end, done) = {
-            let segs = shared.lock().unwrap();
+            let segs = shared
+                .lock()
+                .map_err(|e| anyhow!("segment state poisoned: {e}"))?;
             match segs.get(idx) {
                 Some(s) => (s.start, s.end, s.done),
                 None => bail!("seg #{idx}: segment state missing"),
@@ -1108,7 +1152,6 @@ async fn fetch_segment(
             }
         };
 
-
         let mut file = tokio::fs::OpenOptions::new()
             .write(true)
             .read(true)
@@ -1145,7 +1188,7 @@ async fn fetch_segment(
             }
             let cur_end = shared
                 .lock()
-                .unwrap()
+                .map_err(|e| anyhow!("segment state poisoned: {e}"))?
                 .get(idx)
                 .map(|s| s.end)
                 .unwrap_or(end);
@@ -1171,7 +1214,9 @@ async fn fetch_segment(
                 bar.inc(buf.len() as u64);
                 total_bar.inc(buf.len() as u64);
                 {
-                    let mut g = shared.lock().unwrap();
+                    let mut g = shared
+                        .lock()
+                        .map_err(|e| anyhow!("segment state poisoned: {e}"))?;
                     if let Some(s) = g.get_mut(idx) {
                         s.done = done;
                     }
@@ -1185,7 +1230,7 @@ async fn fetch_segment(
                 chunks_since_check = 0;
                 last_pause_check = Instant::now();
                 if pause_requested(&out_path) {
-                    fatal = Some(anyhow!("__XGET_PAUSED__"));
+                    fatal = Some(engine::paused());
                     ok = false;
                     break;
                 }
@@ -1203,7 +1248,9 @@ async fn fetch_segment(
                 bar.inc(buf.len() as u64);
                 total_bar.inc(buf.len() as u64);
                 {
-                    let mut g = shared.lock().unwrap();
+                    let mut g = shared
+                        .lock()
+                        .map_err(|e| anyhow!("segment state poisoned: {e}"))?;
                     if let Some(s) = g.get_mut(idx) {
                         s.done = done;
                     }
@@ -1216,7 +1263,7 @@ async fn fetch_segment(
         if ok {
             let cur_end = shared
                 .lock()
-                .unwrap()
+                .map_err(|e| anyhow!("segment state poisoned: {e}"))?
                 .get(idx)
                 .map(|s| s.end)
                 .unwrap_or(end);
@@ -1237,8 +1284,17 @@ async fn fetch_segment(
             backoff(attempt).await;
             continue;
         }
-        let e = fatal.unwrap();
-        if e.to_string() == "__XGET_PAUSED__" {
+        let Some(e) = fatal else {
+            errors.fetch_add(1, Ordering::Relaxed);
+            attempt += 1;
+            if attempt > retries {
+                bar.abandon_with_message(format!("#{idx} error"));
+                return Err(anyhow!("seg #{idx}: empty read with no error"));
+            }
+            backoff(attempt).await;
+            continue;
+        };
+        if engine::is_paused(&e) {
             return Err(e);
         }
         errors.fetch_add(1, Ordering::Relaxed);
@@ -1251,11 +1307,12 @@ async fn fetch_segment(
     }
 }
 
-
 #[allow(dead_code)]
 fn stamp_hash(shared: &Arc<std::sync::Mutex<Vec<SegState>>>, part: &Path, idx: usize) {
     let (start, len, missing) = {
-        let g = shared.lock().unwrap();
+        let Ok(g) = shared.lock() else {
+            return;
+        };
         match g.get(idx) {
             Some(s) => (s.start, s.end.saturating_sub(s.start), s.hash.is_none()),
             None => return,
@@ -1265,7 +1322,9 @@ fn stamp_hash(shared: &Arc<std::sync::Mutex<Vec<SegState>>>, part: &Path, idx: u
         return;
     }
     let h = fafo::hash_range(part, start, len);
-    if let Some(s) = shared.lock().unwrap().get_mut(idx) {
+    if let Ok(mut g) = shared.lock()
+        && let Some(s) = g.get_mut(idx)
+    {
         s.hash = h;
     }
 }
@@ -1292,7 +1351,6 @@ async fn finalize(part: &Path, meta: &Path, out_path: &Path) -> Result<()> {
     let _ = std::fs::remove_file(meta);
     Ok(())
 }
-
 
 async fn single_stream(
     client: &Client,
@@ -1352,7 +1410,7 @@ async fn single_stream(
         if pause_requested(out_path) {
             bar.abandon_with_message("paused");
             mp.clear().ok();
-            bail!("__XGET_PAUSED__");
+            return Err(engine::paused());
         }
         let src = sources[src_idx % sources.len()];
         let mut req = client.get(src);
@@ -1440,7 +1498,7 @@ async fn single_stream(
             loop {
                 tokio::select! {
                     _ = tokio::signal::ctrl_c() => {
-                        bail!("interrupted (Ctrl-C) - download can be resumed with `resume`");
+                        return Err(engine::interrupted());
                     }
                     chunk = resp.chunk() => {
                         let chunk = chunk.with_context(|| "response read error")?;
@@ -1457,7 +1515,7 @@ async fn single_stream(
                             buf.clear();
                         }
                         if pause_requested(out_path) {
-                            bail!("__XGET_PAUSED__");
+                            return Err(engine::paused());
                         }
                     }
                 }
@@ -1500,7 +1558,7 @@ async fn single_stream(
                 return Ok(written);
             }
             Err(e) => {
-                if e.to_string() == "__XGET_PAUSED__" {
+                if engine::is_paused(&e) {
                     bar.abandon_with_message("paused");
                     mp.clear().ok();
                     return Err(e);
@@ -1519,6 +1577,7 @@ async fn single_stream(
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod fafo_tests {
     use super::*;
 

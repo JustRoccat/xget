@@ -1,16 +1,16 @@
-mod hls;
-mod mktorrent;
-mod daemon;
 mod captcha;
 mod cli;
 mod config;
+mod daemon;
 mod delta;
 mod downloader;
 mod engine;
 mod fafo;
+mod hls;
 mod hook;
 mod inputs;
 mod mirror;
+mod mktorrent;
 mod refresh;
 mod request;
 mod serve;
@@ -31,7 +31,6 @@ use downloader::{
 };
 use state::{Engine, Record, Status, Store};
 
-
 async fn via_http(url: &str, out: &Path, o: &DownloadOptions) -> Result<downloader::Summary> {
     let input = inputs::HttpInput::new(url.to_owned());
     let op = engine::Operation::Download(engine::DownloadParams {
@@ -42,7 +41,7 @@ async fn via_http(url: &str, out: &Path, o: &DownloadOptions) -> Result<download
         allow_h3: o.allow_h3,
         auto_mirror: o.auto_mirror,
         proxy: o.proxy.clone(),
-});
+    });
     let s = engine::run_input(&input, &op, &engine::Output::File(out.to_path_buf())).await?;
     Ok(downloader::Summary {
         total_bytes: s.total_bytes,
@@ -62,7 +61,7 @@ async fn via_ftp(url: &str, out: &Path, o: &DownloadOptions) -> Result<downloade
         allow_h3: false,
         auto_mirror: false,
         proxy: o.proxy.clone(),
-});
+    });
     let s = engine::run_input(&input, &op, &engine::Output::File(out.to_path_buf())).await?;
     Ok(downloader::Summary {
         total_bytes: s.total_bytes,
@@ -82,7 +81,7 @@ async fn via_sftp(url: &str, out: &Path, o: &DownloadOptions) -> Result<download
         allow_h3: false,
         auto_mirror: false,
         proxy: o.proxy.clone(),
-});
+    });
     let s = engine::run_input(&input, &op, &engine::Output::File(out.to_path_buf())).await?;
     Ok(downloader::Summary {
         total_bytes: s.total_bytes,
@@ -102,7 +101,7 @@ async fn via_s3(url: &str, out: &Path, o: &DownloadOptions) -> Result<downloader
         allow_h3: false,
         auto_mirror: false,
         proxy: o.proxy.clone(),
-});
+    });
     let s = engine::run_input(&input, &op, &engine::Output::File(out.to_path_buf())).await?;
     Ok(downloader::Summary {
         total_bytes: s.total_bytes,
@@ -123,7 +122,7 @@ async fn via_ipfs(url: &str, out: &Path, o: &DownloadOptions) -> Result<download
         allow_h3: o.allow_h3,
         auto_mirror: o.auto_mirror,
         proxy: o.proxy.clone(),
-});
+    });
     let s = engine::run_input(&input, &op, &engine::Output::File(out.to_path_buf())).await?;
     Ok(downloader::Summary {
         total_bytes: s.total_bytes,
@@ -143,7 +142,7 @@ async fn via_webdav(url: &str, out: &Path, o: &DownloadOptions) -> Result<downlo
         allow_h3: false,
         auto_mirror: false,
         proxy: o.proxy.clone(),
-});
+    });
     let s = engine::run_input(&input, &op, &engine::Output::File(out.to_path_buf())).await?;
     Ok(downloader::Summary {
         total_bytes: s.total_bytes,
@@ -395,7 +394,6 @@ async fn real_main() -> Result<()> {
     }
 }
 
-
 async fn cmd_serve(dir: PathBuf, port: u16, host: String) -> Result<()> {
     serve::run(serve::ServeOptions { dir, host, port }).await
 }
@@ -406,7 +404,6 @@ fn cmd_hook(browser: String) -> Result<()> {
     println!("queue endpoint: POST /link {{\"url\": ...}} on `xget serve`");
     Ok(())
 }
-
 
 #[allow(clippy::too_many_arguments)]
 async fn cmd_mirror(
@@ -421,13 +418,19 @@ async fn cmd_mirror(
     retries: u32,
 ) -> Result<()> {
     if crate::torrent::detect(&url).is_some() || url.to_lowercase().starts_with("s3://") {
-        bail!("mirror covers http(s) and webdav listings only (torrents and s3:// are not recursed ({url}))");
+        bail!(
+            "mirror covers http(s) and webdav listings only (torrents and s3:// are not recursed ({url}))"
+        );
     }
     if is_media_url(&url) {
         bail!("{}", media_rejection_msg(&url));
     }
     let u = url::Url::parse(&url).with_context(|| format!("invalid URL: {url}"))?;
-    if u.scheme() != "http" && u.scheme() != "https" && u.scheme() != "webdav" && u.scheme() != "webdavs" {
+    if u.scheme() != "http"
+        && u.scheme() != "https"
+        && u.scheme() != "webdav"
+        && u.scheme() != "webdavs"
+    {
         bail!("mirror supports http(s) and webdav listings only: {url}");
     }
     let cfg = Config::load()?;
@@ -463,7 +466,6 @@ async fn cmd_mirror(
     Ok(())
 }
 
-
 fn cmd_verify(file: PathBuf, sha256: Option<String>, blake3: Option<String>) -> Result<()> {
     let req = crate::verify::VerifyRequest { sha256, blake3 };
     let r = crate::verify::verify_file(&file, &req)?;
@@ -476,7 +478,6 @@ fn cmd_verify(file: PathBuf, sha256: Option<String>, blake3: Option<String>) -> 
     }
     Ok(())
 }
-
 
 fn cmd_split(
     file: PathBuf,
@@ -561,7 +562,12 @@ async fn cmd_hls(
         auto_mirror: false,
         proxy: proxy.clone(),
     };
-    let guess_out = crate::hls::output_for_hls(&playlist, playlist.to_lowercase().contains(".mpd"), output.clone(), &cfg.download_dir);
+    let guess_out = crate::hls::output_for_hls(
+        &playlist,
+        playlist.to_lowercase().contains(".mpd"),
+        output.clone(),
+        &cfg.download_dir,
+    );
     let (id, via_daemon) = create_record(&playlist, &guess_out, conns, Engine::Direct, Vec::new())?;
     println!("xget #{id}: hls {playlist}");
     println!("  target: {}", guess_out.display());
@@ -606,8 +612,7 @@ fn cmd_mktorrent(
     piece: Option<String>,
 ) -> Result<()> {
     let dest = crate::mktorrent::create_torrent_file(&path, trackers, name, piece)?;
-    let bytes = std::fs::read(&dest)
-        .with_context(|| format!("cannot read {}", dest.display()))?;
+    let bytes = std::fs::read(&dest).with_context(|| format!("cannot read {}", dest.display()))?;
     let meta = crate::torrent::parse_torrent_bytes(&bytes)?;
     println!(
         "  verify: {} ({} file(s), {}) parses with torrent engine",
@@ -709,7 +714,6 @@ fn cmd_guide(page: Option<String>) -> Result<()> {
     Ok(())
 }
 
-
 #[allow(clippy::too_many_arguments)]
 async fn cmd_add(
     url: String,
@@ -768,7 +772,16 @@ async fn cmd_add(
         if delta {
             bail!("--delta works with plain http(s) URLs only (not {scheme}://)");
         }
-        return cmd_add_remote(url, output, connections, speed_limit, retries, scheme, proxy).await;
+        return cmd_add_remote(
+            url,
+            output,
+            connections,
+            speed_limit,
+            retries,
+            scheme,
+            proxy,
+        )
+        .await;
     }
     if delta {
         return cmd_add_delta(url, output, connections, speed_limit, retries, proxy).await;
@@ -932,7 +945,7 @@ async fn cmd_add(
         }
         Err(e) => {
             let mut store = Store::load()?;
-            if e.to_string() == "__XGET_PAUSED__" {
+            if engine::is_paused(&e) {
                 if let Some(r) = store.get_mut(id) {
                     r.status = Status::Paused;
                     r.error = None;
@@ -943,9 +956,12 @@ async fn cmd_add(
             }
             let msg = e.to_string();
             let paused_like = msg.contains("Ctrl-C");
-            if !paused_like && referer.is_some() && crate::refresh::is_expired_error(&msg) {
+            if !paused_like
+                && let Some(ref_src) = referer.clone()
+                && crate::refresh::is_expired_error(&msg)
+            {
                 let spec = crate::refresh::RefreshSpec {
-                    source_page: referer.clone().unwrap(),
+                    source_page: ref_src,
                     selector: selector.clone().unwrap_or_default(),
                     cookies: cookies.clone(),
                 };
@@ -1044,7 +1060,6 @@ fn sanitize_remote_name(name: &str) -> String {
     }
 }
 
-
 async fn cmd_add_remote(
     url: String,
     output: Option<PathBuf>,
@@ -1126,7 +1141,7 @@ async fn cmd_add_remote(
         }
         Err(e) => {
             let mut store = Store::load()?;
-            if e.to_string() == "__XGET_PAUSED__" {
+            if engine::is_paused(&e) {
                 if let Some(r) = store.get_mut(id) {
                     r.status = Status::Paused;
                     r.error = None;
@@ -1159,7 +1174,6 @@ async fn cmd_add_remote(
         }
     }
 }
-
 
 #[allow(clippy::too_many_arguments)]
 async fn cmd_add_metalink(
@@ -1223,7 +1237,7 @@ async fn cmd_add_metalink(
         allow_h3: http3,
         auto_mirror: !no_auto_mirror,
         proxy,
-});
+    });
     let res = engine::run_input(&ml_input, &op, &engine::Output::File(out.clone())).await;
     match res {
         Ok(sum) => {
@@ -1248,7 +1262,7 @@ async fn cmd_add_metalink(
         }
         Err(e) => {
             let mut store = Store::load()?;
-            if e.to_string() == "__XGET_PAUSED__" {
+            if engine::is_paused(&e) {
                 if let Some(r) = store.get_mut(id) {
                     r.status = Status::Paused;
                     r.error = None;
@@ -1281,7 +1295,6 @@ async fn cmd_add_metalink(
         }
     }
 }
-
 
 async fn cmd_add_delta(
     url: String,
@@ -1342,7 +1355,7 @@ async fn cmd_add_delta(
         }
         Err(e) => {
             let mut store = Store::load()?;
-            if e.to_string() == "__XGET_PAUSED__" {
+            if engine::is_paused(&e) {
                 if let Some(r) = store.get_mut(id) {
                     r.status = Status::Paused;
                     r.error = None;
@@ -1375,7 +1388,6 @@ async fn cmd_add_delta(
         }
     }
 }
-
 
 #[allow(clippy::too_many_arguments)]
 async fn cmd_add_torrent(
@@ -1464,7 +1476,7 @@ async fn cmd_add_torrent(
         }
         Err(e) => {
             let mut store = Store::load()?;
-            if e.to_string() == "__XGET_PAUSED__" {
+            if engine::is_paused(&e) {
                 if let Some(r) = store.get_mut(id) {
                     r.status = Status::Paused;
                     r.error = None;
@@ -1596,7 +1608,6 @@ fn truncate(s: &str, max: usize) -> String {
         format!("{}...", &s[..max.saturating_sub(3)])
     }
 }
-
 
 fn cmd_pause(id: u32) -> Result<()> {
     let via_daemon = crate::daemon::daemon_active()
@@ -1737,7 +1748,7 @@ async fn cmd_resume(
                 return Ok(());
             }
             Err(e) => {
-                if e.to_string() == "__XGET_PAUSED__" {
+                if engine::is_paused(&e) {
                     let mut store = Store::load()?;
                     if let Some(r) = store.get_mut(id) {
                         r.status = Status::Paused;
@@ -1835,7 +1846,7 @@ async fn cmd_resume(
             Ok(())
         }
         Err(e) => {
-            if e.to_string() == "__XGET_PAUSED__" {
+            if engine::is_paused(&e) {
                 let mut store = Store::load()?;
                 if let Some(r) = store.get_mut(id) {
                     r.status = Status::Paused;
@@ -1885,7 +1896,7 @@ async fn cmd_resume_metalink(
         allow_h3: false,
         auto_mirror: true,
         proxy,
-});
+    });
     let res = engine::run_input(&ml_input, &op, &engine::Output::File(out.clone())).await;
     match res {
         Ok(sum) => {
@@ -1908,7 +1919,7 @@ async fn cmd_resume_metalink(
             Ok(())
         }
         Err(e) => {
-            if e.to_string() == "__XGET_PAUSED__" {
+            if engine::is_paused(&e) {
                 let mut store = Store::load()?;
                 if let Some(r) = store.get_mut(id) {
                     r.status = Status::Paused;
@@ -1984,7 +1995,7 @@ async fn cmd_resume_torrent(
             Ok(())
         }
         Err(e) => {
-            if e.to_string() == "__XGET_PAUSED__" {
+            if engine::is_paused(&e) {
                 let mut store = Store::load()?;
                 if let Some(r) = store.get_mut(id) {
                     r.status = Status::Paused;
@@ -2016,7 +2027,11 @@ fn cmd_remove(id: u32, delete_files: bool) -> Result<()> {
     if crate::daemon::daemon_active() {
         if let Some(resp) = crate::daemon::rpc_block("status", serde_json::json!({"id": id})) {
             if resp.get("error").is_none() {
-                if let Some(arr) = resp.get("result").and_then(|r| r.get("records")).and_then(|v| v.as_array()) {
+                if let Some(arr) = resp
+                    .get("result")
+                    .and_then(|r| r.get("records"))
+                    .and_then(|v| v.as_array())
+                {
                     if let Some(first) = arr.first() {
                         via_daemon_rec = serde_json::from_value(first.clone()).ok();
                     }
@@ -2097,7 +2112,6 @@ fn cleanup_record_files(rec: &Record, delete_files: bool) -> bool {
     }
     true
 }
-
 
 fn cmd_status(id: Option<u32>) -> Result<()> {
     if crate::daemon::daemon_active() {
@@ -2212,12 +2226,14 @@ fn print_status_records(recs: &[Record], via_daemon: bool) -> bool {
             println!("  .part:     {} ({})", part.display(), format_bytes(sz));
         }
         if via_daemon {
-            println!("  via: daemon socket {}", crate::daemon::socket_path().display());
+            println!(
+                "  via: daemon socket {}",
+                crate::daemon::socket_path().display()
+            );
         }
     }
     true
 }
-
 
 #[allow(clippy::too_many_arguments)]
 async fn cmd_queue(
@@ -2326,7 +2342,7 @@ async fn cmd_queue(
         conns
     );
     let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(concurrent));
-    let mut handles = Vec::new();
+    let mut set = tokio::task::JoinSet::new();
     for (id, url, out, engine) in jobs {
         let sem = sem.clone();
         let opts = DownloadOptions {
@@ -2343,27 +2359,33 @@ async fn cmd_queue(
             only_files: None,
             proxy: proxy.clone(),
         };
-        handles.push(tokio::spawn(async move {
-            let _permit = sem.acquire_owned().await.unwrap();
+        set.spawn(async move {
+            let _permit = sem
+                .acquire_owned()
+                .await
+                .with_context(|| format!("xget #{id}: queue semaphore closed"))?;
             {
-                let mut s = Store::load().unwrap();
+                let mut s =
+                    Store::load().with_context(|| format!("xget #{id}: cannot load state"))?;
                 set_status(&mut s, id, Status::Downloading, None);
             }
             if engine == Engine::Torrent {
                 let Some(src) = torrent::detect(&url) else {
-                    let mut s = Store::load().unwrap();
+                    let mut s =
+                        Store::load().with_context(|| format!("xget #{id}: cannot load state"))?;
                     if let Some(r) = s.get_mut(id) {
                         r.status = Status::Failed;
                         r.error = Some("stored torrent input no longer recognized".into());
                     }
                     let _ = s.save();
                     println!("xget #{id}: ERROR: stored torrent input no longer recognized");
-                    return;
+                    return Ok::<(), anyhow::Error>(());
                 };
                 let res = via_torrent(&src, Some(out.clone()), &out, &topts).await;
                 match res {
                     Ok(done) => {
-                        let mut s = Store::load().unwrap();
+                        let mut s = Store::load()
+                            .with_context(|| format!("xget #{id}: cannot load state"))?;
                         if let Some(r) = s.get_mut(id) {
                             r.status = Status::Completed;
                             r.error = None;
@@ -2380,7 +2402,8 @@ async fn cmd_queue(
                         );
                     }
                     Err(e) => {
-                        let mut s = Store::load().unwrap();
+                        let mut s = Store::load()
+                            .with_context(|| format!("xget #{id}: cannot load state"))?;
                         if let Some(r) = s.get_mut(id) {
                             r.status = Status::Failed;
                             r.error = Some(e.to_string());
@@ -2390,18 +2413,19 @@ async fn cmd_queue(
                         println!("xget #{id}: ERROR: {e}");
                     }
                 }
-                return;
+                return Ok::<(), anyhow::Error>(());
             }
             if is_media_url(&url) {
                 let msg = media_rejection_msg(&url);
-                let mut s = Store::load().unwrap();
+                let mut s =
+                    Store::load().with_context(|| format!("xget #{id}: cannot load state"))?;
                 if let Some(r) = s.get_mut(id) {
                     r.status = Status::Failed;
                     r.error = Some(msg.clone());
                 }
                 let _ = s.save();
                 println!("xget #{id}: ERROR: {msg}");
-                return;
+                return Ok::<(), anyhow::Error>(());
             }
             let started = Instant::now();
             let res = if remote_scheme(&url).is_some() {
@@ -2411,7 +2435,8 @@ async fn cmd_queue(
             };
             match res {
                 Ok(sum) => {
-                    let mut s = Store::load().unwrap();
+                    let mut s =
+                        Store::load().with_context(|| format!("xget #{id}: cannot load state"))?;
                     if let Some(r) = s.get_mut(id) {
                         r.status = Status::Completed;
                         r.error = None;
@@ -2435,8 +2460,9 @@ async fn cmd_queue(
                     );
                 }
                 Err(e) => {
-                    if e.to_string() == "__XGET_PAUSED__" {
-                        let mut s = Store::load().unwrap();
+                    if engine::is_paused(&e) {
+                        let mut s = Store::load()
+                            .with_context(|| format!("xget #{id}: cannot load state"))?;
                         if let Some(r) = s.get_mut(id) {
                             r.status = Status::Paused;
                             let (tot, done) = read_progress(&out, &url);
@@ -2448,7 +2474,8 @@ async fn cmd_queue(
                         let _ = s.save();
                         println!("xget #{id}: paused.");
                     } else {
-                        let mut s = Store::load().unwrap();
+                        let mut s = Store::load()
+                            .with_context(|| format!("xget #{id}: cannot load state"))?;
                         if let Some(r) = s.get_mut(id) {
                             r.status = Status::Failed;
                             r.error = Some(e.to_string());
@@ -2463,10 +2490,11 @@ async fn cmd_queue(
                     }
                 }
             }
-        }));
+            Ok::<(), anyhow::Error>(())
+        });
     }
-    for h in handles {
-        let _ = h.await;
+    while let Some(res) = set.join_next().await {
+        res.with_context(|| "queue task failed")??;
     }
     println!("xget: queue finished. Check `xget list`.");
     Ok(())
@@ -2484,7 +2512,6 @@ fn dedupe(out: &Path, taken: &[PathBuf]) -> PathBuf {
     }
     out.to_path_buf()
 }
-
 
 fn cmd_config(
     show: bool,
@@ -2545,7 +2572,6 @@ fn cmd_config(
     Ok(())
 }
 
-
 #[allow(clippy::too_many_arguments)]
 async fn cmd_req(
     url: String,
@@ -2595,7 +2621,6 @@ async fn cmd_req(
     via_req(&url, &opts).await
 }
 
-
 fn set_status(store: &mut Store, id: u32, st: Status, err: Option<String>) {
     if let Some(r) = store.get_mut(id) {
         r.status = st;
@@ -2612,8 +2637,13 @@ fn create_record(
     mirrors: Vec<String>,
 ) -> Result<(u32, bool)> {
     if crate::daemon::daemon_active() {
-        let k = if kind == Engine::Torrent { "torrent" } else { "direct" };
-        if let Some(id) = crate::daemon::daemon_create_record(url, &out.to_string_lossy(), conns, k) {
+        let k = if kind == Engine::Torrent {
+            "torrent"
+        } else {
+            "direct"
+        };
+        if let Some(id) = crate::daemon::daemon_create_record(url, &out.to_string_lossy(), conns, k)
+        {
             if let Ok(mut s) = Store::load() {
                 if let Some(r) = s.get_mut(id) {
                     r.mirrors = mirrors;
@@ -2624,7 +2654,16 @@ fn create_record(
         }
     }
     let mut store = Store::load()?;
-    let id = store.add(url.to_string(), out.to_path_buf(), conns, kind, mirrors, 0, None, None);
+    let id = store.add(
+        url.to_string(),
+        out.to_path_buf(),
+        conns,
+        kind,
+        mirrors,
+        0,
+        None,
+        None,
+    );
     set_status(&mut store, id, Status::Downloading, None);
     Ok((id, false))
 }
@@ -2653,7 +2692,6 @@ fn reject_dir_url(url: &str) -> Result<()> {
     }
     Ok(())
 }
-
 
 const MEDIA_HOSTS: &[&str] = &[
     "youtube.com",
