@@ -153,6 +153,7 @@ async fn real_main() -> Result<()> {
             referer,
             selector,
             cookies,
+            cookies_file,
             captcha,
             proxy,
         } => {
@@ -171,6 +172,7 @@ async fn real_main() -> Result<()> {
                 referer,
                 selector,
                 cookies,
+                cookies_file,
                 captcha,
                 proxy,
             )
@@ -240,6 +242,7 @@ async fn real_main() -> Result<()> {
             max_time,
             basic_auth,
             cookie,
+            cookies_file,
             cookiejar,
             proxy,
             insecure,
@@ -249,9 +252,28 @@ async fn real_main() -> Result<()> {
             referer,
         } => {
             cmd_req(
-                url, method, headers, data, json, output, verbose, head, follow, max_redirs,
-                silent, max_time, basic_auth, cookie, cookiejar, proxy, insecure, cert, key,
-                user_agent, referer,
+                url,
+                method,
+                headers,
+                data,
+                json,
+                output,
+                verbose,
+                head,
+                follow,
+                max_redirs,
+                silent,
+                max_time,
+                basic_auth,
+                cookie,
+                cookies_file,
+                cookiejar,
+                proxy,
+                insecure,
+                cert,
+                key,
+                user_agent,
+                referer,
             )
             .await
         }
@@ -321,6 +343,7 @@ fn cmd_hook(browser: String) -> Result<()> {
     let path = hook::install_manifest(&browser)?;
     println!("xget hook: {browser} -> {}", path.display());
     println!("queue endpoint: POST /link {{\"url\": ...}} on `xget serve`");
+    println!("auth: set XGET_TOKEN before `xget serve` to require Bearer on POST /link");
     Ok(())
 }
 
@@ -368,7 +391,11 @@ async fn cmd_mirror(
         proxy: None,
     };
     let started = Instant::now();
-    println!("xget mirror: {url} -> {}", dir.display());
+    let shown = crate::engine::redact_url(&url);
+    if shown != url {
+        eprintln!("warning: URL contains password - redacted in logs");
+    }
+    println!("xget mirror: {shown} -> {}", dir.display());
     let rep = crate::mirror::mirror_url(&url, &dir, &opts).await?;
     println!(
         "xget mirror: {} file(s), {} in {} ({} page(s))",
@@ -489,7 +516,11 @@ async fn cmd_hls(
         &cfg.download_dir,
     );
     let (id, via_daemon) = create_record(&playlist, &guess_out, conns, Engine::Direct, Vec::new())?;
-    println!("xget #{id}: hls {playlist}");
+    let shown = crate::engine::redact_url(&playlist);
+    if shown != playlist {
+        eprintln!("warning: URL contains password - redacted in logs");
+    }
+    println!("xget #{id}: hls {shown}");
     println!("  target: {}", guess_out.display());
     match crate::hls::run_hls(&playlist, output, &cfg.download_dir, &opts).await {
         Ok((final_path, sum)) => {
@@ -593,7 +624,7 @@ fn cmd_guide(page: Option<String>) -> Result<()> {
         ),
         (
             "hook",
-            "BROWSER-HOOK (send links to the queue)\n\n  xget hook firefox   # ~/.mozilla/native-messaging-hosts/xget.json\n  xget hook chrome    # ~/.config/google-chrome/NativeMessagingHosts/\n                      # (+ best-effort copy to chromium/)\n\n  The manifest points at the xget binary (stdio). The queue endpoint\n  lives on serve:\n\n  xget serve /tmp/q -p 8484   # POST /link {\"url\": ...} -> queued\n  curl -X POST localhost:8484/link -d '{\"url\": \"https://h/f.bin\"}'\n\n  Bad URLs get 400 with a reason; good ones return {queued: id}.",
+            "BROWSER-HOOK (send links to the queue)\n\n  xget hook firefox   # ~/.mozilla/native-messaging-hosts/xget.json\n  xget hook chrome    # ~/.config/google-chrome/NativeMessagingHosts/\n                      # (+ best-effort copy to chromium/)\n\n  The manifest points at the xget binary (stdio). The queue endpoint\n  lives on serve:\n\n  xget serve /tmp/q -p 8484   # POST /link {\"url\": ...} -> queued\n  curl -X POST localhost:8484/link -d '{\"url\": \"https://h/f.bin\"}'\n\n  Bad URLs get 400 with a reason; good ones return {queued: id}.\n  GET listings stay open. Set XGET_TOKEN to guard POST /link:\n  XGET_TOKEN=secret xget serve /tmp/q, then send\n  Authorization: Bearer secret (else 401).",
         ),
         (
             "captcha",
@@ -650,9 +681,15 @@ async fn cmd_add(
     referer: Option<String>,
     selector: Option<String>,
     cookies: Option<String>,
+    cookies_file: Option<PathBuf>,
     captcha: Option<String>,
     proxy: Option<String>,
 ) -> Result<()> {
+    let cookies = merge_cookies(cookies, cookies_file)?;
+    let shown = crate::engine::redact_url(&url);
+    if shown != url {
+        eprintln!("warning: URL contains password - redacted in logs");
+    }
     if torrent::detect(&url).is_some() {
         if delta {
             bail!("--delta works with plain http(s) URLs only (not torrents)");
@@ -725,16 +762,19 @@ async fn cmd_add(
             let _ = s.save();
         }
     }
-    println!("xget #{id}: {url}");
+    println!("xget #{id}: {shown}");
     if let Some(ref src) = referer {
-        println!("  source:       {src} (link-refresh on 403/410/expired)");
+        println!(
+            "  source:       {} (link-refresh on 403/410/expired)",
+            crate::engine::redact_url(src)
+        );
     }
     println!("  target:       {}", out.display());
     println!("  connections:  {conns} (ceiling; final mode picked by throttle probe)");
     if !mirrors.is_empty() {
         println!("  mirrors:    {} (explicit)", mirrors.len());
         for m in &mirrors {
-            println!("    - {m}");
+            println!("    - {}", crate::engine::redact_url(m));
         }
     }
     if no_auto_mirror {
@@ -780,7 +820,10 @@ async fn cmd_add(
             && let Some(kind) = crate::captcha::detect_captcha(&html)
         {
             println!("  captcha:    {} detected on source page", kind.label());
-            println!("  handoff:    opening {src} - solve it, xget waits up to 5 min");
+            println!(
+                "  handoff:    opening {} - solve it, xget waits up to 5 min",
+                crate::engine::redact_url(src)
+            );
             crate::captcha::open_in_browser(src);
             let browser = captcha.clone().unwrap_or_else(|| "auto".to_string());
             match crate::captcha::wait_for_profile_cookies(
@@ -852,7 +895,7 @@ async fn cmd_add(
                     sum.mirrors.len()
                 );
                 for m in &sum.mirrors {
-                    println!("    + {m}");
+                    println!("    + {}", crate::engine::redact_url(m));
                 }
             }
             println!(
@@ -889,7 +932,10 @@ async fn cmd_add(
                 if let Some(t) = tot.or_else(|| std::fs::metadata(&out).ok().map(|m| m.len())) {
                     match crate::refresh::refresh_url_verified(&spec, t).await {
                         Ok(fresh) if fresh != url => {
-                            eprintln!("  refresh:    link expired ({msg}) -> {fresh}");
+                            eprintln!(
+                                "  refresh:    link expired ({msg}) -> {}",
+                                crate::engine::redact_url(&fresh)
+                            );
                             let res2 = via_input(&fresh, &out, &opts).await;
                             match res2 {
                                 Ok(sum2) => {
@@ -961,6 +1007,7 @@ fn metalink_source(arg: &str) -> bool {
     url::Url::parse(arg).is_ok_and(|u| u.scheme() == "http" || u.scheme() == "https")
 }
 
+
 async fn cmd_add_remote(
     url: String,
     output: Option<PathBuf>,
@@ -987,10 +1034,14 @@ async fn cmd_add_remote(
     let out = resolve_output(&url, output, &cfg.download_dir)?;
 
     let (id, via_daemon) = create_record(&url, &out, conns, Engine::Direct, Vec::new())?;
+    let shown = crate::engine::redact_url(&url);
+    if shown != url {
+        eprintln!("warning: URL contains password - redacted in logs");
+    }
     if via_daemon {
-        println!("xget #{id}: {url} [daemon]");
+        println!("xget #{id}: {shown} [daemon]");
     } else {
-        println!("xget #{id}: {url}");
+        println!("xget #{id}: {shown}");
     }
     println!(
         "  engine:     {scheme} ({})",
@@ -1119,16 +1170,19 @@ async fn cmd_add_metalink(
         None,
     );
     set_status(&mut store, id, Status::Downloading, None);
-    println!("xget #{id}: {url}");
+    println!("xget #{id}: {}", crate::engine::redact_url(&url));
     println!(
         "  engine:     metalink ({} mirror(s){})",
         ml.urls.len(),
         ml.size.map(|s| format!(", {s} bytes")).unwrap_or_default()
     );
     println!("  target:       {}", out.display());
-    println!("  file:       {} (primary)", ml.urls[0]);
+    println!(
+        "  file:       {} (primary)",
+        crate::engine::redact_url(&ml.urls[0])
+    );
     for m in ml.urls.iter().skip(1) {
-        println!("    + {m}");
+        println!("    + {}", crate::engine::redact_url(m));
     }
 
     let started = Instant::now();
@@ -1219,10 +1273,11 @@ async fn cmd_add_delta(
     let out = resolve_output(&url, output, &cfg.download_dir)?;
 
     let (id, _via_daemon) = create_record(&url, &out, conns, Engine::Direct, Vec::new())?;
+    let shown = crate::engine::redact_url(&url);
     if _via_daemon {
-        println!("xget #{id}: {url} [daemon]");
+        println!("xget #{id}: {shown} [daemon]");
     } else {
-        println!("xget #{id}: {url}");
+        println!("xget #{id}: {shown}");
     }
     println!("  engine:     delta (bloki z .xget-zsync, reszta Range)");
     println!("  target:       {}", out.display());
@@ -1332,7 +1387,7 @@ async fn cmd_add_torrent(
         Some(folder.clone()),
     );
     set_status(&mut store, id, Status::Downloading, None);
-    println!("xget #{id}: {url}");
+    println!("xget #{id}: {}", crate::engine::redact_url(&url));
     println!("  engine:     torrent (librqbit: DHT + trackers, no daemon)");
     println!(
         "  target:       {} (exact path after metadata)",
@@ -1437,10 +1492,11 @@ fn cmd_list() -> Result<()> {
                         .file_name()
                         .map(|s| s.to_string_lossy().to_string())
                         .unwrap_or_else(|| r.output.clone());
-                    let url_short = if r.url.len() > 52 {
-                        format!("{}...", &r.url[..52])
+                    let redacted = crate::engine::redact_url(&r.url);
+                    let url_short = if redacted.len() > 52 {
+                        format!("{}...", &redacted[..52])
                     } else {
-                        r.url.clone()
+                        redacted
                     };
                     let extra = r
                         .error
@@ -1481,10 +1537,11 @@ fn cmd_list() -> Result<()> {
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| r.output.clone());
-        let url_short = if r.url.len() > 52 {
-            format!("{}...", &r.url[..52])
+        let redacted = crate::engine::redact_url(&r.url);
+        let url_short = if redacted.len() > 52 {
+            format!("{}...", &redacted[..52])
         } else {
-            r.url.clone()
+            redacted
         };
         let extra = r
             .error
@@ -2166,6 +2223,9 @@ async fn cmd_queue(
     if urls.is_empty() {
         bail!("queue is empty - provide URLs or --file with a list");
     }
+    if urls.iter().any(|u| crate::engine::redact_url(u) != *u) {
+        eprintln!("warning: URL contains password - redacted in logs");
+    }
     let concurrent = concurrent.clamp(1, 16);
     let cfg = Config::load()?;
     let conns = cfg.effective_connections(connections);
@@ -2487,6 +2547,7 @@ async fn cmd_req(
     max_time: Option<f64>,
     basic_auth: Option<String>,
     cookie: Option<String>,
+    cookies_file: Option<PathBuf>,
     cookiejar: Option<PathBuf>,
     proxy: Option<String>,
     insecure: bool,
@@ -2495,6 +2556,7 @@ async fn cmd_req(
     user_agent: Option<String>,
     referer: Option<String>,
 ) -> Result<()> {
+    let cookie = merge_cookies(cookie, cookies_file)?;
     let opts = request::ReqOptions {
         method,
         headers,
@@ -2526,6 +2588,29 @@ fn set_status(store: &mut Store, id: u32, st: Status, err: Option<String>) {
         r.error = err;
     }
     let _ = store.save();
+}
+
+fn merge_cookies(inline: Option<String>, file: Option<PathBuf>) -> Result<Option<String>> {
+    let from_file = match file {
+        Some(p) => {
+            let s = crate::request::load_cookies_file(&p)?;
+            let s = s.trim().to_string();
+            if s.is_empty() { None } else { Some(s) }
+        }
+        None => None,
+    };
+    match (inline, from_file) {
+        (Some(a), Some(b)) => {
+            let a = a.trim();
+            if a.is_empty() {
+                Ok(Some(b))
+            } else {
+                Ok(Some(format!("{a}; {b}")))
+            }
+        }
+        (Some(a), None) => Ok(Some(a)),
+        (None, b) => Ok(b),
+    }
 }
 
 fn create_record(

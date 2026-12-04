@@ -113,7 +113,10 @@ fn collect_files(source: &Path) -> Result<(String, Vec<(Vec<String>, PathBuf, u6
             .map(|s| s.to_string_lossy().to_string())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "file".to_string());
-        return Ok((fname.clone(), vec![(vec![fname], source.to_path_buf(), meta.len())]));
+        return Ok((
+            fname.clone(),
+            vec![(vec![fname], source.to_path_buf(), meta.len())],
+        ));
     }
     if source.is_dir() {
         let mut files: Vec<(Vec<String>, PathBuf, u64)> = Vec::new();
@@ -187,8 +190,8 @@ pub fn build_torrent_bytes(source: &Path, opts: &BuildOptions) -> Result<(Vec<u8
         pieces.extend_from_slice(&h.finalize());
     };
     for (_, path, _) in &files {
-        let data = std::fs::read(path)
-            .with_context(|| format!("cannot read {}", path.display()))?;
+        let data =
+            std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
         let mut off = 0;
         while off < data.len() {
             let want = (piece_len - buf.len()).min(data.len() - off);
@@ -218,7 +221,10 @@ pub fn build_torrent_bytes(source: &Path, opts: &BuildOptions) -> Result<(Vec<u8
             }
             let mut path_enc = Vec::new();
             enc_list(&path_items, &mut path_enc);
-            let mut d = vec![(b"length".to_vec(), bint(*len as i64)), (b"path".to_vec(), path_enc)];
+            let mut d = vec![
+                (b"length".to_vec(), bint(*len as i64)),
+                (b"path".to_vec(), path_enc),
+            ];
             let mut enc = Vec::new();
             enc_dict(&mut d, &mut enc);
             file_items.push(enc);

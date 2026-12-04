@@ -15,7 +15,6 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-
     Add {
         url: String,
         #[arg(short, long, value_name = "PATH")]
@@ -44,7 +43,13 @@ pub enum Command {
         selector: Option<String>,
         #[arg(long = "cookies", value_name = "STR")]
         cookies: Option<String>,
-        #[arg(long = "captcha", value_name = "BROWSER", help = "solve captcha in browser, then take over cookies (auto or: firefox, librewolf, zen, waterfox, tor, chrome, chromium, brave, edge, opera, vivaldi, helium, arc, yandex)")]
+        #[arg(long = "cookies-file", value_name = "PATH")]
+        cookies_file: Option<PathBuf>,
+        #[arg(
+            long = "captcha",
+            value_name = "BROWSER",
+            help = "solve captcha in browser, then take over cookies (auto or: firefox, librewolf, zen, waterfox, tor, chrome, chromium, brave, edge, opera, vivaldi, helium, arc, yandex)"
+        )]
         captcha: Option<String>,
         #[arg(short = 'x', long = "proxy", value_name = "URL")]
         proxy: Option<String>,
@@ -143,6 +148,8 @@ pub enum Command {
         basic_auth: Option<String>,
         #[arg(short = 'b', long = "cookie", value_name = "DATA|FILE")]
         cookie: Option<String>,
+        #[arg(long = "cookies-file", value_name = "PATH")]
+        cookies_file: Option<PathBuf>,
         #[arg(short = 'c', long = "cookie-jar", value_name = "FILE")]
         cookiejar: Option<PathBuf>,
         #[arg(short = 'x', long = "proxy", value_name = "URL")]

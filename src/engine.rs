@@ -251,6 +251,17 @@ pub fn spinner_style() -> indicatif::ProgressStyle {
         .unwrap_or_else(|_| indicatif::ProgressStyle::default_spinner())
 }
 
+pub fn redact_url(url: &str) -> String {
+    let Ok(mut u) = url::Url::parse(url) else {
+        return url.to_string();
+    };
+    if u.password().is_some() {
+        let _ = u.set_password(Some("***"));
+        return u.to_string();
+    }
+    url.to_string()
+}
+
 pub fn hash_range(path: &std::path::Path, start: u64, len: u64) -> Option<String> {
     use std::io::{Read, Seek};
     let mut f = std::fs::File::open(path).ok()?;
@@ -325,5 +336,17 @@ mod tests {
         let want = blake3::hash(&data[100..20_000]).to_hex().to_string();
         assert_eq!(hash_range(&p, 100, 19_900), Some(want));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redact_url_hides_password() {
+        assert_eq!(
+            redact_url("ftp://bob:secret@example.com/f.bin"),
+            "ftp://bob:***@example.com/f.bin"
+        );
+        assert_eq!(
+            redact_url("https://example.com/f.bin"),
+            "https://example.com/f.bin"
+        );
     }
 }

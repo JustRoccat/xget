@@ -1,4 +1,3 @@
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -262,7 +261,9 @@ impl MetalinkInput {
                     if let Some(expect) = ml.sha256.as_deref() {
                         let target = match out {
                             Output::File(p) => p.clone(),
-                            _ => bail!("metalink input writes to Output::File only (use -o <PATH>)"),
+                            _ => {
+                                bail!("metalink input writes to Output::File only (use -o <PATH>)")
+                            }
                         };
                         let got = sha256_file(&target)?;
                         if !got.eq_ignore_ascii_case(expect.trim()) {
@@ -274,7 +275,9 @@ impl MetalinkInput {
                     } else if let Some(expect) = ml.sha512.as_deref() {
                         let target = match out {
                             Output::File(p) => p.clone(),
-                            _ => bail!("metalink input writes to Output::File only (use -o <PATH>)"),
+                            _ => {
+                                bail!("metalink input writes to Output::File only (use -o <PATH>)")
+                            }
                         };
                         let got = sha512_file(&target)?;
                         if !got.eq_ignore_ascii_case(expect.trim()) {
@@ -522,7 +525,7 @@ mod tests {
         let op = Operation::Download(DownloadParams {
             retries: 2,
             ..Default::default()
-});
+        });
         let target = dir.join("f.bin");
         input
             .download(&op, &Output::File(target.clone()))
@@ -550,7 +553,7 @@ mod tests {
         let op = Operation::Download(DownloadParams {
             retries: 1,
             ..Default::default()
-});
+        });
         let err = input
             .download(&op, &Output::File(dir.join("f.bin")))
             .await

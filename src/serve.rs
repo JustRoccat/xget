@@ -26,8 +26,16 @@ pub fn router(root: PathBuf) -> axum::Router {
 
 async fn handle_link(
     State(root): State<Arc<PathBuf>>,
+    headers: HeaderMap,
     body: axum::body::Bytes,
 ) -> impl IntoResponse {
+    if !check_link_auth(&headers) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            "unauthorized: POST /link needs Authorization: Bearer <XGET_TOKEN>",
+        )
+            .into_response();
+    }
     match crate::hook::parse_link_body(&body) {
         Ok(url) => match crate::hook::enqueue_link(&url, &root) {
             Ok(id) => (
@@ -43,6 +51,29 @@ async fn handle_link(
         },
         Err(e) => (StatusCode::BAD_REQUEST, format!("bad /link request: {e:#}")).into_response(),
     }
+}
+
+pub fn serve_token() -> Option<String> {
+    std::env::var("XGET_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn check_link_auth(headers: &HeaderMap) -> bool {
+    let want = serve_token();
+    link_authorized(headers, want.as_deref())
+}
+
+fn link_authorized(headers: &HeaderMap, want: Option<&str>) -> bool {
+    let Some(want) = want.filter(|s| !s.trim().is_empty()) else {
+        return true;
+    };
+    let got = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    got == format!("Bearer {want}")
 }
 
 pub async fn run(opts: ServeOptions) -> Result<()> {
@@ -64,6 +95,11 @@ pub async fn run(opts: ServeOptions) -> Result<()> {
         "xget serve: {} -> http://{local}/ (Ctrl-C stops)",
         root.display()
     );
+    if serve_token().is_some() {
+        println!("auth: POST /link requires Authorization: Bearer <XGET_TOKEN>");
+    } else {
+        println!("auth: none (set XGET_TOKEN to require Bearer for POST /link)");
+    }
     axum::serve(listener, router(root))
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
@@ -366,6 +402,19 @@ mod tests {
         assert_eq!(parse_range("bytes=999-", 1000), Some((999, 999)));
         assert!(parse_range("items=0-1", 100).is_none());
         assert!(parse_range("bytes=-0", 100).is_none());
+    }
+
+    #[test]
+    fn link_auth_needs_bearer_when_token_set() {
+        assert!(link_authorized(&HeaderMap::new(), None));
+        assert!(link_authorized(&HeaderMap::new(), Some("")));
+        assert!(!link_authorized(&HeaderMap::new(), Some("s3cr3t")));
+        let mut bad = HeaderMap::new();
+        bad.insert(header::AUTHORIZATION, "Bearer wrong".parse().unwrap());
+        assert!(!link_authorized(&bad, Some("s3cr3t")));
+        let mut good = HeaderMap::new();
+        good.insert(header::AUTHORIZATION, "Bearer s3cr3t".parse().unwrap());
+        assert!(link_authorized(&good, Some("s3cr3t")));
     }
 
     #[tokio::test]

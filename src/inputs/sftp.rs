@@ -40,6 +40,7 @@ struct Ssh2Store {
 
 impl Ssh2Store {
     fn session(&self) -> Result<ssh2::Session> {
+        check_ssh_host(&self.host, self.port)?;
         let addr: SocketAddr = (self.host.as_str(), self.port)
             .to_socket_addrs()
             .with_context(|| format!("cannot resolve sftp host {}", self.host))?
@@ -418,6 +419,59 @@ fn default_keys(home: &Option<PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
+fn known_hosts_path() -> Option<PathBuf> {
+    dirs_home().map(|h| h.join(".ssh").join("known_hosts"))
+}
+
+fn host_known(host: &str, port: u16, text: &str) -> bool {
+    let bracketed = format!("[{host}]:{port}");
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some(first) = line.split_whitespace().next() else {
+            continue;
+        };
+        if first.starts_with('|') {
+            continue;
+        }
+        for entry in first.split(',') {
+            if entry == host || entry == bracketed {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn check_ssh_host(host: &str, port: u16) -> Result<()> {
+    let strict = std::env::var("XGET_SSH_STRICT").is_ok_and(|v| v == "1");
+    let Some(path) = known_hosts_path() else {
+        return Ok(());
+    };
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        eprintln!(
+            "warning: unknown SSH host key for {host} (no {})",
+            path.display()
+        );
+        if strict {
+            bail!("unknown SSH host key for {host} (XGET_SSH_STRICT=1)");
+        }
+        return Ok(());
+    };
+    if !host_known(host, port, &raw) {
+        eprintln!(
+            "warning: unknown SSH host key for {host} (not in {})",
+            path.display()
+        );
+        if strict {
+            bail!("unknown SSH host key for {host} (XGET_SSH_STRICT=1)");
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -447,6 +501,14 @@ mod tests {
             ]
         );
         assert!(default_keys(&None).is_empty());
+    }
+
+    #[test]
+    fn known_hosts_matches_plain_and_bracketed() {
+        let text = "example.com ssh-ed25519 AAAA\n[example.com]:2222 ssh-ed25519 BBBB\n# comment\n";
+        assert!(host_known("example.com", 22, text));
+        assert!(host_known("example.com", 2222, text));
+        assert!(!host_known("other.com", 22, text));
     }
 
     fn mock_input(url: &str, files: &[(&str, Vec<u8>)]) -> SftpInput {

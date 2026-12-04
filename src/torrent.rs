@@ -1,4 +1,3 @@
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -58,7 +57,6 @@ pub fn detect(input: &str) -> Option<TorrentSource> {
 fn is_torrent_bytes(b: &[u8]) -> bool {
     b.starts_with(b"d") && parse_torrent_bytes(b).is_ok()
 }
-
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MagnetInfo {
@@ -215,7 +213,6 @@ fn normalize_selection(mut v: Vec<usize>, nfiles: usize) -> Result<Vec<usize>> {
     Ok(v)
 }
 
-
 pub fn torrent_sentinel(dir: &Path) -> PathBuf {
     dir.join(".xget-torrent.pause")
 }
@@ -340,7 +337,6 @@ fn dir_size(dir: &Path) -> u64 {
     total
 }
 
-
 pub const PEER_LIMIT: usize = 200;
 pub const REQUEST_WINDOW: usize = 256;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -395,7 +391,6 @@ pub fn perf_session_options_with(proxy: Option<&str>) -> SessionOptions {
         ..Default::default()
     }
 }
-
 
 #[derive(Debug, Clone, Default)]
 pub struct TorrentOptions {
@@ -507,9 +502,12 @@ pub async fn run(
         }
     };
     let folder_arg = folder.to_string_lossy().to_string();
-    let session = Session::new_with_opts(folder.clone(), perf_session_options_with(opts.proxy.as_deref()))
-        .await
-        .context("cannot start torrent session (DHT/listen sockets)")?;
+    let session = Session::new_with_opts(
+        folder.clone(),
+        perf_session_options_with(opts.proxy.as_deref()),
+    )
+    .await
+    .context("cannot start torrent session (DHT/listen sockets)")?;
 
     let resp = session
         .add_torrent(

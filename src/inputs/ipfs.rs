@@ -1,4 +1,3 @@
-
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -249,7 +248,7 @@ mod tests {
         let op = Operation::Download(DownloadParams {
             retries: 2,
             ..Default::default()
-});
+        });
         let dir = std::env::temp_dir().join(format!("xget-ipfs-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let target = dir.join("file.bin");

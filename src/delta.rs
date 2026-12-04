@@ -1,4 +1,3 @@
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -130,7 +129,7 @@ pub async fn delta_download(
                 allow_h3: opts.allow_h3,
                 auto_mirror: opts.auto_mirror,
                 proxy: opts.proxy.clone(),
-});
+            });
             let out = crate::engine::Output::File(target.to_path_buf());
             let sum = crate::engine::run_input(&input, &op, &out).await?;
             let _ = write_control(target, url, DEFAULT_BLOCK_SIZE);
@@ -558,10 +557,7 @@ mod tests {
         let pulled = origin
             .ranged_bytes
             .load(std::sync::atomic::Ordering::Relaxed);
-        assert!(
-            pulled <= 3 * bs,
-            "pulled {pulled} > 3 blocks (changed: 2)"
-        );
+        assert!(pulled <= 3 * bs, "pulled {pulled} > 3 blocks (changed: 2)");
         assert!(pulled >= 2 * 1024, "something must have been pulled");
     }
 

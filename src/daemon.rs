@@ -45,9 +45,7 @@ pub fn rpc_block(method: &str, params: Value) -> Option<Value> {
         return None;
     }
     let stream = std::os::unix::net::UnixStream::connect(&sock).ok()?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     stream
         .set_write_timeout(Some(Duration::from_secs(5)))
         .ok()?;
@@ -68,7 +66,11 @@ pub fn rpc_block(method: &str, params: Value) -> Option<Value> {
 
 pub fn daemon_active() -> bool {
     match rpc_block("ping", json!({})) {
-        Some(v) => v.get("result").and_then(|r| r.get("ok")).and_then(|o| o.as_bool()).unwrap_or(false),
+        Some(v) => v
+            .get("result")
+            .and_then(|r| r.get("ok"))
+            .and_then(|o| o.as_bool())
+            .unwrap_or(false),
         None => false,
     }
 }
@@ -78,11 +80,22 @@ pub fn daemon_status_line() -> String {
     match read_pid() {
         Some(pid) if pid_alive(pid) && daemon_active() => {
             let n = rpc_block("list", json!({}))
-                .and_then(|v| v.get("result").and_then(|r| r.get("records")).and_then(|r| r.as_array()).map(|a| a.len()))
+                .and_then(|v| {
+                    v.get("result")
+                        .and_then(|r| r.get("records"))
+                        .and_then(|r| r.as_array())
+                        .map(|a| a.len())
+                })
                 .unwrap_or(0);
-            format!("daemon running (pid {pid}, socket {}, {n} record(s))", sock.display())
+            format!(
+                "daemon running (pid {pid}, socket {}, {n} record(s))",
+                sock.display()
+            )
         }
-        Some(pid) if pid_alive(pid) => format!("daemon pid file present (pid {pid}) but socket not responding at {}", sock.display()),
+        Some(pid) if pid_alive(pid) => format!(
+            "daemon pid file present (pid {pid}) but socket not responding at {}",
+            sock.display()
+        ),
         _ => {
             if daemon_active() {
                 format!("daemon running (socket {})", sock.display())
@@ -139,7 +152,11 @@ async fn handle_conn(stream: tokio::net::UnixStream) -> bool {
         }
     };
     let id = req.get("id").cloned().unwrap_or(json!(0));
-    let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("").to_string();
+    let method = req
+        .get("method")
+        .and_then(|m| m.as_str())
+        .unwrap_or("")
+        .to_string();
     let params = req.get("params").cloned().unwrap_or(json!({}));
     let (result, error, shutdown): (Value, Option<String>, bool) = dispatch(&method, params);
     let resp = if let Some(e) = error {
@@ -147,7 +164,8 @@ async fn handle_conn(stream: tokio::net::UnixStream) -> bool {
     } else {
         json!({"id": id, "result": result})
     };
-    let mut out = serde_json::to_string(&resp).unwrap_or_else(|_| "{\"error\":\"encode\"}".to_string());
+    let mut out =
+        serde_json::to_string(&resp).unwrap_or_else(|_| "{\"error\":\"encode\"}".to_string());
     out.push('\n');
     let _ = w.write_all(out.as_bytes()).await;
     shutdown
@@ -178,15 +196,37 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
             }
         }
         "add" => {
-            let url = params.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let output = params.get("output").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let connections = params.get("connections").and_then(|v| v.as_u64()).unwrap_or(16) as usize;
-            let kind = params.get("kind").and_then(|v| v.as_str()).unwrap_or("direct");
+            let url = params
+                .get("url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let output = params
+                .get("output")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let connections = params
+                .get("connections")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(16) as usize;
+            let kind = params
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("direct");
             if url.is_empty() || output.is_empty() {
-                return (json!({}), Some("add needs url and output".to_string()), false);
+                return (
+                    json!({}),
+                    Some("add needs url and output".to_string()),
+                    false,
+                );
             }
             match Store::update(|s| {
-                let engine = if kind == "torrent" { Engine::Torrent } else { Engine::Direct };
+                let engine = if kind == "torrent" {
+                    Engine::Torrent
+                } else {
+                    Engine::Direct
+                };
                 let id = s.add(
                     url.clone(),
                     PathBuf::from(output.clone()),
@@ -210,7 +250,10 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
             let Some(id) = params.get("id").and_then(|v| v.as_u64()).map(|v| v as u32) else {
                 return (json!({}), Some("pause needs id".to_string()), false);
             };
-            enum POut { Ok, NoSuch }
+            enum POut {
+                Ok,
+                NoSuch,
+            }
             match Store::update(|s| {
                 let Some(r) = s.get_mut(id) else {
                     return POut::NoSuch;
@@ -220,7 +263,11 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
                 POut::Ok
             }) {
                 Ok(POut::Ok) => (json!({"id": id, "status": "paused"}), None, false),
-                Ok(POut::NoSuch) => (json!({}), Some(format!("no such download with id {id}")), false),
+                Ok(POut::NoSuch) => (
+                    json!({}),
+                    Some(format!("no such download with id {id}")),
+                    false,
+                ),
                 Err(e) => (json!({}), Some(format!("{e:#}")), false),
             }
         }
@@ -228,7 +275,10 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
             let Some(id) = params.get("id").and_then(|v| v.as_u64()).map(|v| v as u32) else {
                 return (json!({}), Some("resume_state needs id".to_string()), false);
             };
-            enum ROut { Ok, NoSuch }
+            enum ROut {
+                Ok,
+                NoSuch,
+            }
             match Store::update(|s| {
                 let Some(r) = s.get_mut(id) else {
                     return ROut::NoSuch;
@@ -238,7 +288,11 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
                 ROut::Ok
             }) {
                 Ok(ROut::Ok) => (json!({"id": id, "status": "active"}), None, false),
-                Ok(ROut::NoSuch) => (json!({}), Some(format!("no such download with id {id}")), false),
+                Ok(ROut::NoSuch) => (
+                    json!({}),
+                    Some(format!("no such download with id {id}")),
+                    false,
+                ),
                 Err(e) => (json!({}), Some(format!("{e:#}")), false),
             }
         }
@@ -247,7 +301,10 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
                 return (json!({}), Some("complete needs id".to_string()), false);
             };
             let total = params.get("total").and_then(|v| v.as_u64());
-            enum COut { Ok, NoSuch }
+            enum COut {
+                Ok,
+                NoSuch,
+            }
             match Store::update(|s| {
                 let Some(r) = s.get_mut(id) else {
                     return COut::NoSuch;
@@ -261,7 +318,11 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
                 COut::Ok
             }) {
                 Ok(COut::Ok) => (json!({"id": id, "status": "done"}), None, false),
-                Ok(COut::NoSuch) => (json!({}), Some(format!("no such download with id {id}")), false),
+                Ok(COut::NoSuch) => (
+                    json!({}),
+                    Some(format!("no such download with id {id}")),
+                    false,
+                ),
                 Err(e) => (json!({}), Some(format!("{e:#}")), false),
             }
         }
@@ -269,8 +330,15 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
             let Some(id) = params.get("id").and_then(|v| v.as_u64()).map(|v| v as u32) else {
                 return (json!({}), Some("fail needs id".to_string()), false);
             };
-            let err = params.get("error").and_then(|v| v.as_str()).unwrap_or("failed").to_string();
-            enum FOut { Ok, NoSuch }
+            let err = params
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("failed")
+                .to_string();
+            enum FOut {
+                Ok,
+                NoSuch,
+            }
             match Store::update(|s| {
                 let Some(r) = s.get_mut(id) else {
                     return FOut::NoSuch;
@@ -280,7 +348,11 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
                 FOut::Ok
             }) {
                 Ok(FOut::Ok) => (json!({"id": id, "status": "failed"}), None, false),
-                Ok(FOut::NoSuch) => (json!({}), Some(format!("no such download with id {id}")), false),
+                Ok(FOut::NoSuch) => (
+                    json!({}),
+                    Some(format!("no such download with id {id}")),
+                    false,
+                ),
                 Err(e) => (json!({}), Some(format!("{e:#}")), false),
             }
         }
@@ -290,7 +362,11 @@ fn dispatch(method: &str, params: Value) -> (Value, Option<String>, bool) {
             };
             match Store::update(|s| s.remove(id).is_some()) {
                 Ok(true) => (json!({"id": id, "removed": true}), None, false),
-                Ok(false) => (json!({}), Some(format!("no such download with id {id}")), false),
+                Ok(false) => (
+                    json!({}),
+                    Some(format!("no such download with id {id}")),
+                    false,
+                ),
                 Err(e) => (json!({}), Some(format!("{e:#}")), false),
             }
         }
@@ -316,7 +392,10 @@ pub fn cmd_start() -> Result<()> {
     for _ in 0..50 {
         std::thread::sleep(Duration::from_millis(100));
         if daemon_active() {
-            println!("daemon started (pid {pid}, socket {})", socket_path().display());
+            println!(
+                "daemon started (pid {pid}, socket {})",
+                socket_path().display()
+            );
             return Ok(());
         }
     }
@@ -343,7 +422,12 @@ pub fn cmd_status() -> Result<()> {
     Ok(())
 }
 
-pub fn daemon_create_record(url: &str, output: &str, connections: usize, kind: &str) -> Option<u32> {
+pub fn daemon_create_record(
+    url: &str,
+    output: &str,
+    connections: usize,
+    kind: &str,
+) -> Option<u32> {
     let resp = rpc_block(
         "add",
         json!({"url": url, "output": output, "connections": connections, "kind": kind}),

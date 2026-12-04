@@ -165,7 +165,34 @@ pub fn save_cookiejar(path: &Path, domain: &str, set_cookies: &[String]) -> Resu
     {
         std::fs::create_dir_all(p).with_context(|| format!("cannot create {}", p.display()))?;
     }
-    std::fs::write(path, out).with_context(|| format!("cannot write {}", path.display()))
+    std::fs::write(path, out).with_context(|| format!("cannot write {}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+pub fn load_cookies_file(path: &Path) -> Result<String> {
+    let raw =
+        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+    if raw.contains('\t') {
+        let pairs = parse_netscape_jar(&raw);
+        if !pairs.is_empty() {
+            return Ok(pairs
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("; "));
+        }
+    }
+    Ok(raw
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("; "))
 }
 
 fn build_client(o: &ReqOptions) -> Result<reqwest::Client> {
@@ -639,5 +666,22 @@ mod tests {
         assert!(parse_header_arg("X-A: b").is_ok());
         assert!(parse_header_arg("no-colon").is_err());
         assert!(parse_header_arg(": v").is_err());
+    }
+
+    #[test]
+    fn cookies_file_reads_jar_and_plain() {
+        let dir = std::env::temp_dir().join(format!("xget-cookies-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let jar = dir.join("jar.txt");
+        std::fs::write(
+            &jar,
+            "# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tFALSE\t0\tsession\tabc123\n",
+        )
+        .unwrap();
+        assert_eq!(load_cookies_file(&jar).unwrap(), "session=abc123");
+        let plain = dir.join("plain.txt");
+        std::fs::write(&plain, "a=1; b=2\n").unwrap();
+        assert_eq!(load_cookies_file(&plain).unwrap(), "a=1; b=2");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
