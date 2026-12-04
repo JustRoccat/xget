@@ -51,6 +51,23 @@ pub fn is_interrupted(e: &anyhow::Error) -> bool {
     })
 }
 
+pub fn http_client(proxy: Option<&str>) -> Result<reqwest::Client> {
+    let mut b = reqwest::Client::builder()
+        .user_agent("xget/0.1 (+https://github.com/JustRoccat/xget)")
+        .pool_max_idle_per_host(32)
+        .pool_idle_timeout(Duration::from_secs(90))
+        .tcp_keepalive(Duration::from_secs(20))
+        .tcp_nodelay(true)
+        .connect_timeout(Duration::from_secs(15));
+    if let Some(p) = proxy.map(str::trim).filter(|s| !s.is_empty()) {
+        let prx = reqwest::Proxy::all(p)
+            .with_context(|| format!("bad proxy URL: {p}"))?
+            .no_proxy(reqwest::NoProxy::from_env());
+        b = b.proxy(prx);
+    }
+    b.build().context("cannot create HTTP client")
+}
+
 #[allow(dead_code)]
 pub trait Input: Send + Sync {
     fn label(&self) -> &'static str;
@@ -232,12 +249,6 @@ pub fn seg_style() -> indicatif::ProgressStyle {
 pub fn spinner_style() -> indicatif::ProgressStyle {
     indicatif::ProgressStyle::with_template("{msg} {spinner} {bytes} ({bytes_per_sec})")
         .unwrap_or_else(|_| indicatif::ProgressStyle::default_spinner())
-}
-
-pub fn short_name(p: &std::path::Path) -> String {
-    p.file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| p.to_string_lossy().to_string())
 }
 
 pub fn hash_range(path: &std::path::Path, start: u64, len: u64) -> Option<String> {

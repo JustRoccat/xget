@@ -104,7 +104,7 @@ impl S3Input {
         }
         Ok(S3Parts {
             bucket,
-            key: percent_decode(&key),
+            key: crate::util::percent_decode(&key),
         })
     }
 
@@ -271,7 +271,7 @@ impl Input for S3Input {
         let started = std::time::Instant::now();
         let pb = indicatif::ProgressBar::new(total);
         pb.set_style(total_style());
-        pb.set_message(format!("s3 {}", short_file(&target)));
+        pb.set_message(format!("s3 {}", crate::util::short_name(&target)));
         pb.set_position(done);
         let limiter = limit.map(crate::engine::Limiter::new);
         let mut attempt = 0u32;
@@ -310,7 +310,7 @@ impl Input for S3Input {
             &meta,
             &serde_json::json!({"url": self.url, "total": total, "segments": segs}),
         );
-        pb.finish_with_message(format!("s3 {} done", short_file(&target)));
+        pb.finish_with_message(format!("s3 {} done", crate::util::short_name(&target)));
         if done != total {
             bail!("s3 size mismatch: got {done} bytes, expected {total}");
         }
@@ -395,34 +395,6 @@ fn encode_path(path: &str) -> String {
     out
 }
 
-fn percent_decode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let b = s.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let (Some(h), Some(l)) = (hexval(b[i + 1]), hexval(b[i + 2]))
-        {
-            out.push((h * 16 + l) as char);
-            i += 3;
-            continue;
-        }
-        out.push(b[i] as char);
-        i += 1;
-    }
-    out
-}
-
-fn hexval(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 fn sign_request(
     method: &str,
     url: &str,
@@ -469,12 +441,6 @@ fn sign_request(
         cfg.access
     );
     Ok((auth, amz_date))
-}
-
-fn short_file(p: &Path) -> String {
-    p.file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| p.to_string_lossy().to_string())
 }
 
 #[cfg(test)]

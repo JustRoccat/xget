@@ -1,4 +1,3 @@
-
 #[cfg(test)]
 use std::collections::HashMap;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
@@ -76,8 +75,7 @@ impl Ssh2Store {
                 }
             }
         }
-        if !sess.authenticated() && sess.userauth_agent(&self.user).is_ok() {
-        }
+        if !sess.authenticated() && sess.userauth_agent(&self.user).is_ok() {}
         if !sess.authenticated() {
             bail!(
                 "sftp auth failed for {}@{} (need password in URL, key in ~/.ssh, or ssh-agent)",
@@ -97,11 +95,9 @@ impl Ssh2Store {
 
 impl SftpStore for Ssh2Store {
     fn file_size(&self, path: &str) -> Result<Option<u64>> {
-        self.with_sftp(|s| {
-            match s.stat(Path::new(path)) {
-                Ok(st) => Ok(st.size),
-                Err(_) => Ok(None),
-            }
+        self.with_sftp(|s| match s.stat(Path::new(path)) {
+            Ok(st) => Ok(st.size),
+            Err(_) => Ok(None),
         })
     }
 
@@ -217,7 +213,7 @@ impl SftpInput {
         if path.is_empty() || path == "/" {
             bail!("SFTP URL points at a directory, not a file: {url}");
         }
-        path = percent_decode(&path);
+        path = crate::util::percent_decode(&path);
         let home = dirs_home();
         let key = default_keys(&home).into_iter().next();
         Ok(SftpParts {
@@ -308,7 +304,7 @@ impl Input for SftpInput {
         let started = std::time::Instant::now();
         let pb = indicatif::ProgressBar::new(total);
         pb.set_style(total_style());
-        pb.set_message(format!("sftp {}", short_file(&target)));
+        pb.set_message(format!("sftp {}", crate::util::short_name(&target)));
         pb.set_position(done);
         let limiter = limit.map(crate::engine::Limiter::new);
 
@@ -348,7 +344,7 @@ impl Input for SftpInput {
             &meta,
             &serde_json::json!({"url": self.url, "total": total, "segments": segs}),
         );
-        pb.finish_with_message(format!("sftp {} done", short_file(&target)));
+        pb.finish_with_message(format!("sftp {} done", crate::util::short_name(&target)));
         if done != total {
             bail!("sftp size mismatch: got {done} bytes, expected {total}");
         }
@@ -402,7 +398,6 @@ impl SftpInput {
     }
 }
 
-
 fn dirs_home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -421,40 +416,6 @@ fn default_keys(home: &Option<PathBuf>) -> Vec<PathBuf> {
         .iter()
         .map(|k| h.join(".ssh").join(k))
         .collect()
-}
-
-fn percent_decode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let b = s.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
-        {
-            out.push((h * 16 + l) as char);
-            i += 3;
-            continue;
-        }
-        out.push(b[i] as char);
-        i += 1;
-    }
-    out
-}
-
-fn hex(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn short_file(p: &Path) -> String {
-    p.file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| p.to_string_lossy().to_string())
 }
 
 #[cfg(test)]
@@ -521,7 +482,7 @@ mod tests {
         let op = Operation::Download(DownloadParams {
             retries: 2,
             ..Default::default()
-});
+        });
         mk().download(&op, &Output::File(target.clone()))
             .await
             .unwrap();

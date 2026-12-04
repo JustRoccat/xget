@@ -109,7 +109,9 @@ pub fn parse_m3u8_media(text: &str, base: &str) -> Result<HlsMedia> {
         if t.to_uppercase().starts_with("#EXT-X-KEY") {
             let method = attr_value(t, "METHOD").unwrap_or_default().to_uppercase();
             if method != "NONE" && !method.is_empty() {
-                bail!("encrypted HLS is not supported (EXT-X-KEY METHOD={method}); provide a direct file URL instead");
+                bail!(
+                    "encrypted HLS is not supported (EXT-X-KEY METHOD={method}); provide a direct file URL instead"
+                );
             }
         }
         if t.to_uppercase().starts_with("#EXT-X-MAP") {
@@ -199,7 +201,9 @@ struct RepWork {
 
 pub fn parse_mpd(text: &str, base: &str) -> Result<DashStream> {
     if text.contains("ContentProtection") {
-        bail!("encrypted DASH is not supported (ContentProtection present); provide a direct file URL instead");
+        bail!(
+            "encrypted DASH is not supported (ContentProtection present); provide a direct file URL instead"
+        );
     }
     let mut reader = Reader::from_str(text);
     reader.config_mut().trim_text(true);
@@ -245,7 +249,8 @@ pub fn parse_mpd(text: &str, base: &str) -> Result<DashStream> {
                     "segmenttemplate" => {
                         let media = attr_get(&attrs, "media");
                         let init = attr_get(&attrs, "initialization");
-                        let start = attr_get(&attrs, "startnumber").and_then(|v| v.parse::<u64>().ok());
+                        let start =
+                            attr_get(&attrs, "startnumber").and_then(|v| v.parse::<u64>().ok());
                         match cur.as_mut() {
                             Some(r) => {
                                 if media.is_some() {
@@ -292,7 +297,9 @@ pub fn parse_mpd(text: &str, base: &str) -> Result<DashStream> {
                                 if n >= 0 {
                                     count = (n as u64) + 1;
                                 } else {
-                                    bail!("live DASH with unbounded SegmentTimeline (r=-1) is not supported; provide a direct file URL instead");
+                                    bail!(
+                                        "live DASH with unbounded SegmentTimeline (r=-1) is not supported; provide a direct file URL instead"
+                                    );
                                 }
                             }
                         }
@@ -312,7 +319,9 @@ pub fn parse_mpd(text: &str, base: &str) -> Result<DashStream> {
                         }
                     }
                     "contentprotection" => {
-                        bail!("encrypted DASH is not supported (ContentProtection present); provide a direct file URL instead");
+                        bail!(
+                            "encrypted DASH is not supported (ContentProtection present); provide a direct file URL instead"
+                        );
                     }
                     _ => {}
                 }
@@ -344,7 +353,8 @@ pub fn parse_mpd(text: &str, base: &str) -> Result<DashStream> {
                     "segmenttemplate" => {
                         let media = attr_get(&attrs, "media");
                         let init = attr_get(&attrs, "initialization");
-                        let start = attr_get(&attrs, "startnumber").and_then(|v| v.parse::<u64>().ok());
+                        let start =
+                            attr_get(&attrs, "startnumber").and_then(|v| v.parse::<u64>().ok());
                         match cur.as_mut() {
                             Some(r) => {
                                 if media.is_some() {
@@ -391,7 +401,9 @@ pub fn parse_mpd(text: &str, base: &str) -> Result<DashStream> {
                                 if n >= 0 {
                                     count = (n as u64) + 1;
                                 } else {
-                                    bail!("live DASH with unbounded SegmentTimeline (r=-1) is not supported; provide a direct file URL instead");
+                                    bail!(
+                                        "live DASH with unbounded SegmentTimeline (r=-1) is not supported; provide a direct file URL instead"
+                                    );
                                 }
                             }
                         }
@@ -404,7 +416,9 @@ pub fn parse_mpd(text: &str, base: &str) -> Result<DashStream> {
                         }
                     }
                     "contentprotection" => {
-                        bail!("encrypted DASH is not supported (ContentProtection present); provide a direct file URL instead");
+                        bail!(
+                            "encrypted DASH is not supported (ContentProtection present); provide a direct file URL instead"
+                        );
                     }
                     _ => {}
                 }
@@ -509,7 +523,9 @@ pub fn parse_mpd(text: &str, base: &str) -> Result<DashStream> {
             best.timeline.iter().sum()
         };
         if total == 0 || total > 100000 {
-            bail!("unsupported DASH SegmentTimeline length ({total}); provide a direct file URL instead");
+            bail!(
+                "unsupported DASH SegmentTimeline length ({total}); provide a direct file URL instead"
+            );
         }
         for i in 0..total {
             let n = best.start_number + i;
@@ -519,23 +535,14 @@ pub fn parse_mpd(text: &str, base: &str) -> Result<DashStream> {
     } else if let Some(b) = best.base.clone() {
         segments.push(resolve_url(base, &b));
     } else {
-        bail!("unsupported DASH layout (need SegmentTemplate or SegmentList); provide a direct file URL instead");
+        bail!(
+            "unsupported DASH layout (need SegmentTemplate or SegmentList); provide a direct file URL instead"
+        );
     }
     if segments.is_empty() {
         bail!("MPD has no segments in the best Representation");
     }
     Ok(DashStream { init, segments })
-}
-
-fn client_for(proxy: Option<&str>) -> Result<reqwest::Client> {
-    let mut b = reqwest::Client::builder()
-        .user_agent("xget/0.1 (+https://github.com/JustRoccat/xget)")
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(120));
-    if let Some(p) = proxy {
-        b = b.proxy(reqwest::Proxy::all(p).with_context(|| format!("bad proxy URL: {p}"))?);
-    }
-    b.build().context("cannot create HTTP client")
 }
 
 async fn fetch_text(client: &reqwest::Client, url: &str) -> Result<String> {
@@ -552,7 +559,7 @@ async fn fetch_text(client: &reqwest::Client, url: &str) -> Result<String> {
 }
 
 fn default_output_name(playlist_url: &str, is_mpd: bool) -> String {
-    let mut name = downloader::filename_from_url(playlist_url);
+    let mut name = crate::util::filename_from_url(playlist_url);
     if let Some(pos) = name.rfind('.') {
         name.truncate(pos);
     }
@@ -593,7 +600,7 @@ pub async fn run_hls(
     opts: &DownloadOptions,
 ) -> Result<(PathBuf, downloader::Summary)> {
     let started = Instant::now();
-    let client = client_for(opts.proxy.as_deref())?;
+    let client = crate::engine::http_client(opts.proxy.as_deref())?;
     let body = fetch_text(&client, playlist_url).await?;
     let is_mpd = playlist_url.to_lowercase().contains(".mpd") || body.contains("<MPD");
     let out = output_for_hls(playlist_url, is_mpd, output_opt, download_dir);
@@ -614,7 +621,10 @@ pub async fn run_hls(
             (m.init, m.segments)
         } else {
             let best = masters.last().cloned().unwrap();
-            println!("xget hls: variant bandwidth {} -> {}", best.bandwidth, best.uri);
+            println!(
+                "xget hls: variant bandwidth {} -> {}",
+                best.bandwidth, best.uri
+            );
             let media_body = fetch_text(&client, &best.uri).await?;
             let m = parse_m3u8_media(&media_body, &best.uri)?;
             (m.init, m.segments)

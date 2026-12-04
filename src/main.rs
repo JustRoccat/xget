@@ -17,6 +17,7 @@ mod serve;
 mod split;
 mod state;
 mod torrent;
+mod util;
 mod verify;
 
 use std::path::{Path, PathBuf};
@@ -31,119 +32,48 @@ use downloader::{
 };
 use state::{Engine, Record, Status, Store};
 
-async fn via_http(url: &str, out: &Path, o: &DownloadOptions) -> Result<downloader::Summary> {
-    let input = inputs::HttpInput::new(url.to_owned());
+async fn via_input(url: &str, out: &Path, o: &DownloadOptions) -> Result<downloader::Summary> {
+    let plain = matches!(
+        remote_scheme(url),
+        Some("ftp") | Some("sftp") | Some("s3") | Some("webdav") | Some("webdavs")
+    );
     let op = engine::Operation::Download(engine::DownloadParams {
         connections: o.connections,
         speed_limit_bps: o.speed_limit_bps,
         retries: o.retries,
-        mirrors: o.mirrors.clone(),
-        allow_h3: o.allow_h3,
-        auto_mirror: o.auto_mirror,
+        mirrors: if plain { Vec::new() } else { o.mirrors.clone() },
+        allow_h3: if plain { false } else { o.allow_h3 },
+        auto_mirror: if plain { false } else { o.auto_mirror },
         proxy: o.proxy.clone(),
     });
-    let s = engine::run_input(&input, &op, &engine::Output::File(out.to_path_buf())).await?;
-    Ok(downloader::Summary {
-        total_bytes: s.total_bytes,
-        elapsed_secs: s.elapsed_secs,
-        avg_bps: s.avg_bps,
-        mirrors: s.mirrors,
-    })
-}
-
-async fn via_ftp(url: &str, out: &Path, o: &DownloadOptions) -> Result<downloader::Summary> {
-    let input = inputs::FtpInput::new(url.to_owned());
-    let op = engine::Operation::Download(engine::DownloadParams {
-        connections: o.connections,
-        speed_limit_bps: o.speed_limit_bps,
-        retries: o.retries,
-        mirrors: vec![],
-        allow_h3: false,
-        auto_mirror: false,
-        proxy: o.proxy.clone(),
-    });
-    let s = engine::run_input(&input, &op, &engine::Output::File(out.to_path_buf())).await?;
-    Ok(downloader::Summary {
-        total_bytes: s.total_bytes,
-        elapsed_secs: s.elapsed_secs,
-        avg_bps: s.avg_bps,
-        mirrors: s.mirrors,
-    })
-}
-
-async fn via_sftp(url: &str, out: &Path, o: &DownloadOptions) -> Result<downloader::Summary> {
-    let input = inputs::SftpInput::new(url.to_owned())?;
-    let op = engine::Operation::Download(engine::DownloadParams {
-        connections: o.connections,
-        speed_limit_bps: o.speed_limit_bps,
-        retries: o.retries,
-        mirrors: vec![],
-        allow_h3: false,
-        auto_mirror: false,
-        proxy: o.proxy.clone(),
-    });
-    let s = engine::run_input(&input, &op, &engine::Output::File(out.to_path_buf())).await?;
-    Ok(downloader::Summary {
-        total_bytes: s.total_bytes,
-        elapsed_secs: s.elapsed_secs,
-        avg_bps: s.avg_bps,
-        mirrors: s.mirrors,
-    })
-}
-
-async fn via_s3(url: &str, out: &Path, o: &DownloadOptions) -> Result<downloader::Summary> {
-    let input = inputs::S3Input::new(url.to_owned())?;
-    let op = engine::Operation::Download(engine::DownloadParams {
-        connections: o.connections,
-        speed_limit_bps: o.speed_limit_bps,
-        retries: o.retries,
-        mirrors: vec![],
-        allow_h3: false,
-        auto_mirror: false,
-        proxy: o.proxy.clone(),
-    });
-    let s = engine::run_input(&input, &op, &engine::Output::File(out.to_path_buf())).await?;
-    Ok(downloader::Summary {
-        total_bytes: s.total_bytes,
-        elapsed_secs: s.elapsed_secs,
-        avg_bps: s.avg_bps,
-        mirrors: s.mirrors,
-    })
-}
-
-async fn via_ipfs(url: &str, out: &Path, o: &DownloadOptions) -> Result<downloader::Summary> {
-    let input = inputs::IpfsInput::new(url.to_owned());
-    inputs::IpfsInput::parse(url)?;
-    let op = engine::Operation::Download(engine::DownloadParams {
-        connections: o.connections,
-        speed_limit_bps: o.speed_limit_bps,
-        retries: o.retries,
-        mirrors: o.mirrors.clone(),
-        allow_h3: o.allow_h3,
-        auto_mirror: o.auto_mirror,
-        proxy: o.proxy.clone(),
-    });
-    let s = engine::run_input(&input, &op, &engine::Output::File(out.to_path_buf())).await?;
-    Ok(downloader::Summary {
-        total_bytes: s.total_bytes,
-        elapsed_secs: s.elapsed_secs,
-        avg_bps: s.avg_bps,
-        mirrors: s.mirrors,
-    })
-}
-
-async fn via_webdav(url: &str, out: &Path, o: &DownloadOptions) -> Result<downloader::Summary> {
-    let input = inputs::WebdavInput::new(url.to_owned());
-    let op = engine::Operation::Download(engine::DownloadParams {
-        connections: o.connections,
-        speed_limit_bps: o.speed_limit_bps,
-        retries: o.retries,
-        mirrors: vec![],
-        allow_h3: false,
-        auto_mirror: false,
-        proxy: o.proxy.clone(),
-    });
-    let s = engine::run_input(&input, &op, &engine::Output::File(out.to_path_buf())).await?;
+    let out = engine::Output::File(out.to_path_buf());
+    let s = match remote_scheme(url) {
+        Some("ftp") => {
+            let input = inputs::FtpInput::new(url.to_owned());
+            engine::run_input(&input, &op, &out).await?
+        }
+        Some("sftp") => {
+            let input = inputs::SftpInput::new(url.to_owned())?;
+            engine::run_input(&input, &op, &out).await?
+        }
+        Some("s3") => {
+            let input = inputs::S3Input::new(url.to_owned())?;
+            engine::run_input(&input, &op, &out).await?
+        }
+        Some("ipfs") => {
+            inputs::IpfsInput::parse(url)?;
+            let input = inputs::IpfsInput::new(url.to_owned());
+            engine::run_input(&input, &op, &out).await?
+        }
+        Some("webdav") | Some("webdavs") => {
+            let input = inputs::WebdavInput::new(url.to_owned());
+            engine::run_input(&input, &op, &out).await?
+        }
+        Some(_) | None => {
+            let input = inputs::HttpInput::new(url.to_owned());
+            engine::run_input(&input, &op, &out).await?
+        }
+    };
     Ok(downloader::Summary {
         total_bytes: s.total_bytes,
         elapsed_secs: s.elapsed_secs,
@@ -168,17 +98,6 @@ fn remote_scheme(url: &str) -> Option<&'static str> {
         Some("webdavs")
     } else {
         None
-    }
-}
-
-async fn via_remote(url: &str, out: &Path, o: &DownloadOptions) -> Result<downloader::Summary> {
-    match remote_scheme(url) {
-        Some("ftp") => via_ftp(url, out, o).await,
-        Some("sftp") => via_sftp(url, out, o).await,
-        Some("s3") => via_s3(url, out, o).await,
-        Some("ipfs") => via_ipfs(url, out, o).await,
-        Some("webdav") | Some("webdavs") => via_webdav(url, out, o).await,
-        _ => bail!("not an ftp/sftp/s3/ipfs/webdav URL: {url}"),
     }
 }
 
@@ -446,6 +365,7 @@ async fn cmd_mirror(
             None => cfg.speed_limit_bps,
         },
         retries,
+        proxy: None,
     };
     let started = Instant::now();
     println!("xget mirror: {url} -> {}", dir.display());
@@ -895,7 +815,7 @@ async fn cmd_add(
             }
         }
     }
-    let res = via_http(&url, &out, &opts).await;
+    let res = via_input(&url, &out, &opts).await;
     match res {
         Ok(sum) => {
             let wall = started.elapsed().as_secs_f64();
@@ -970,7 +890,7 @@ async fn cmd_add(
                     match crate::refresh::refresh_url_verified(&spec, t).await {
                         Ok(fresh) if fresh != url => {
                             eprintln!("  refresh:    link expired ({msg}) -> {fresh}");
-                            let res2 = via_http(&fresh, &out, &opts).await;
+                            let res2 = via_input(&fresh, &out, &opts).await;
                             match res2 {
                                 Ok(sum2) => {
                                     let mut store = Store::load()?;
@@ -1041,25 +961,6 @@ fn metalink_source(arg: &str) -> bool {
     url::Url::parse(arg).is_ok_and(|u| u.scheme() == "http" || u.scheme() == "https")
 }
 
-fn sanitize_remote_name(name: &str) -> String {
-    let n: String = name
-        .chars()
-        .map(|c| {
-            if matches!(c, '/' | '\\' | '\0') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let n = n.trim();
-    if n.is_empty() || n == "." || n == ".." {
-        "download.bin".into()
-    } else {
-        n.into()
-    }
-}
-
 async fn cmd_add_remote(
     url: String,
     output: Option<PathBuf>,
@@ -1098,7 +999,7 @@ async fn cmd_add_remote(
             "sftp" => "ssh, key ~/.ssh or password",
             "s3" => "SigV4, Range",
             "webdav" | "webdavs" => "PROPFIND list, GET Range",
-            _ => "gateway :8080 albo publiczny",
+            _ => "gateway :8080 or public gateway",
         }
     );
     println!("  target:       {}", out.display());
@@ -1119,7 +1020,7 @@ async fn cmd_add_remote(
         auto_mirror: false,
         proxy,
     };
-    let res = via_remote(&url, &out, &opts).await;
+    let res = via_input(&url, &out, &opts).await;
     match res {
         Ok(sum) => {
             let mut store = Store::load()?;
@@ -1199,9 +1100,11 @@ async fn cmd_add_metalink(
         None => cfg.speed_limit_bps,
     };
     let out = match output {
-        Some(p) if p.is_dir() => p.join(sanitize_remote_name(&ml.name)),
+        Some(p) if p.is_dir() => p.join(crate::util::sanitize_filename(&ml.name)),
         Some(p) => p,
-        None => cfg.download_dir.join(sanitize_remote_name(&ml.name)),
+        None => cfg
+            .download_dir
+            .join(crate::util::sanitize_filename(&ml.name)),
     };
 
     let mut store = Store::load()?;
@@ -1729,7 +1632,7 @@ async fn cmd_resume(
             auto_mirror: false,
             proxy: proxy.clone(),
         };
-        let res = via_remote(&url, &out, &opts).await;
+        let res = via_input(&url, &out, &opts).await;
         match res {
             Ok(sum) => {
                 let mut store = Store::load()?;
@@ -1815,10 +1718,10 @@ async fn cmd_resume(
             });
         match ds {
             Ok(s) => Ok(s),
-            Err(_) => via_http(&url, &out, &opts).await,
+            Err(_) => via_input(&url, &out, &opts).await,
         }
     } else {
-        via_http(&url, &out, &opts).await
+        via_input(&url, &out, &opts).await
     };
     match res {
         Ok(sum) => {
@@ -2428,11 +2331,7 @@ async fn cmd_queue(
                 return Ok::<(), anyhow::Error>(());
             }
             let started = Instant::now();
-            let res = if remote_scheme(&url).is_some() {
-                via_remote(&url, &out, &opts).await
-            } else {
-                via_http(&url, &out, &opts).await
-            };
+            let res = via_input(&url, &out, &opts).await;
             match res {
                 Ok(sum) => {
                     let mut s =

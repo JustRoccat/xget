@@ -1,7 +1,5 @@
-
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
@@ -17,6 +15,7 @@ pub struct MirrorOptions {
     pub connections: usize,
     pub speed_limit_bps: Option<u64>,
     pub retries: u32,
+    pub proxy: Option<String>,
 }
 
 impl Default for MirrorOptions {
@@ -29,6 +28,7 @@ impl Default for MirrorOptions {
             connections: 4,
             speed_limit_bps: None,
             retries: 5,
+            proxy: None,
         }
     }
 }
@@ -71,7 +71,7 @@ pub async fn mirror_url(start: &str, out_dir: &Path, opts: &MirrorOptions) -> Re
         if !visited.insert(page_url.clone()) {
             continue;
         }
-        let html = match fetch_html(&page_url).await? {
+        let html = match fetch_html(&page_url, opts.proxy.as_deref()).await? {
             Some(h) => h,
             None => {
                 file_urls.push(page_url);
@@ -107,7 +107,9 @@ pub async fn mirror_url(start: &str, out_dir: &Path, opts: &MirrorOptions) -> Re
                 continue;
             }
             if !wanted(&abs, &opts.include, &opts.exclude) {
-                report.skipped.push(format!("{abs} (--include/--exclude filtered)"));
+                report
+                    .skipped
+                    .push(format!("{abs} (--include/--exclude filtered)"));
                 continue;
             }
             file_urls.push(abs);
@@ -145,7 +147,7 @@ async fn download_file(url: &str, target: &Path, opts: &MirrorOptions) -> Result
             mirrors: vec![],
             allow_h3: false,
             auto_mirror: false,
-            proxy: None,
+            proxy: opts.proxy.clone(),
         });
         let out = Output::File(target.to_path_buf());
         return crate::engine::run_input(&input, &op, &out).await;
@@ -158,8 +160,8 @@ async fn download_file(url: &str, target: &Path, opts: &MirrorOptions) -> Result
         mirrors: vec![],
         allow_h3: false,
         auto_mirror: false,
-        proxy: None,
-});
+        proxy: opts.proxy.clone(),
+    });
     let out = Output::File(target.to_path_buf());
     crate::engine::run_input(&input, &op, &out).await
 }
@@ -175,7 +177,7 @@ async fn mirror_webdav(start: &str, out_dir: &Path, opts: &MirrorOptions) -> Res
             continue;
         }
         let input = crate::inputs::WebdavInput::new(dir_url.clone());
-        let children = match input.list_dir(None).await {
+        let children = match input.list_dir(opts.proxy.as_deref()).await {
             Ok(c) => c,
             Err(e) => {
                 report.skipped.push(format!("{dir_url} (list error: {e})"));
@@ -197,7 +199,12 @@ async fn mirror_webdav(start: &str, out_dir: &Path, opts: &MirrorOptions) -> Res
                 report.skipped.push(format!("{child} (other host)"));
                 continue;
             }
-            if child.split(['?', '#']).next().unwrap_or(&child).ends_with('/') {
+            if child
+                .split(['?', '#'])
+                .next()
+                .unwrap_or(&child)
+                .ends_with('/')
+            {
                 if depth < opts.level {
                     dirs.push_back((child, depth + 1));
                 } else {
@@ -208,7 +215,9 @@ async fn mirror_webdav(start: &str, out_dir: &Path, opts: &MirrorOptions) -> Res
                 continue;
             }
             if !wanted(&child, &opts.include, &opts.exclude) {
-                report.skipped.push(format!("{child} (--include/--exclude filtered)"));
+                report
+                    .skipped
+                    .push(format!("{child} (--include/--exclude filtered)"));
                 continue;
             }
             if !seen_files.insert(child.clone()) {
@@ -219,7 +228,12 @@ async fn mirror_webdav(start: &str, out_dir: &Path, opts: &MirrorOptions) -> Res
     }
     if file_urls.is_empty() && report.pages == 1 {
         let u = url::Url::parse(start).with_context(|| format!("invalid URL: {start}"))?;
-        if !start.split(['?', '#']).next().unwrap_or(start).ends_with('/') {
+        if !start
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(start)
+            .ends_with('/')
+        {
             file_urls.push(start.to_string());
             let _ = u;
         }
@@ -251,19 +265,19 @@ fn same_webdav_host(start: &str, abs: &str) -> bool {
     a.host_str() == b.host_str() && a.port_or_known_default() == b.port_or_known_default()
 }
 
-async fn fetch_html(url: &str) -> Result<Option<String>> {
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .context("cannot create HTTP client")?;
-    let resp = client
-        .get(url)
-        .header(reqwest::header::ACCEPT, "text/html")
-        .header(reqwest::header::ACCEPT_ENCODING, "identity")
-        .send()
-        .await
-        .with_context(|| format!("cannot fetch {url}"))?;
+async fn fetch_html(url: &str, proxy: Option<&str>) -> Result<Option<String>> {
+    let client = crate::engine::http_client(proxy)?;
+    let resp = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        client
+            .get(url)
+            .header(reqwest::header::ACCEPT, "text/html")
+            .header(reqwest::header::ACCEPT_ENCODING, "identity")
+            .send(),
+    )
+    .await
+    .context("cannot fetch listing (timeout)")?
+    .with_context(|| format!("cannot fetch {url}"))?;
     if !resp.status().is_success() {
         bail!("listing fetch failed (HTTP {}): {url}", resp.status());
     }

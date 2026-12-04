@@ -1,4 +1,3 @@
-
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -143,24 +142,24 @@ pub fn absolutize(source_page: &str, link: &str) -> String {
     link.to_string()
 }
 
-fn client_with_cookies(cookies: Option<&str>) -> Result<reqwest::Client> {
-    let mut b = reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(10));
-    if let Some(c) = cookies {
-        let mut headers = reqwest::header::HeaderMap::new();
-        headers.insert(
-            reqwest::header::COOKIE,
+fn cookie_value(cookies: Option<&str>) -> Result<Option<reqwest::header::HeaderValue>> {
+    match cookies {
+        None => Ok(None),
+        Some(c) => Ok(Some(
             reqwest::header::HeaderValue::from_str(c).context("bad --cookies header")?,
-        );
-        b = b.default_headers(headers);
+        )),
     }
-    b.build().context("cannot create HTTP client")
 }
 
 pub async fn fetch_source_html(spec: &RefreshSpec) -> Result<String> {
-    let client = client_with_cookies(spec.cookies.as_deref())?;
-    let resp = client
+    let client = crate::engine::http_client(None)?;
+    let mut req = client
         .get(&spec.source_page)
-        .header(reqwest::header::ACCEPT_ENCODING, "identity")
+        .header(reqwest::header::ACCEPT_ENCODING, "identity");
+    if let Some(c) = cookie_value(spec.cookies.as_deref())? {
+        req = req.header(reqwest::header::COOKIE, c);
+    }
+    let resp = req
         .send()
         .await
         .with_context(|| format!("refresh: cannot GET source page {}", spec.source_page))?;
@@ -184,11 +183,15 @@ pub async fn fetch_fresh_link(spec: &RefreshSpec) -> Result<String> {
 }
 
 pub async fn probe_size(url: &str, cookies: Option<&str>) -> Result<Option<u64>> {
-    let client = client_with_cookies(cookies)?;
-    let resp = client
+    let client = crate::engine::http_client(None)?;
+    let mut req = client
         .get(url)
         .header(reqwest::header::RANGE, "bytes=0-0")
-        .header(reqwest::header::ACCEPT_ENCODING, "identity")
+        .header(reqwest::header::ACCEPT_ENCODING, "identity");
+    if let Some(c) = cookie_value(cookies)? {
+        req = req.header(reqwest::header::COOKIE, c);
+    }
+    let resp = req
         .send()
         .await
         .with_context(|| format!("refresh: size probe failed for {url}"))?;
@@ -250,11 +253,15 @@ pub async fn download_with_refresh(
             cur = refresh_once(spec, total, &mut refreshes)?;
             continue;
         }
-        let client = client_with_cookies(spec.cookies.as_deref())?;
-        let resp = client
+        let client = crate::engine::http_client(None)?;
+        let mut req = client
             .get(&cur)
             .header(reqwest::header::RANGE, format!("bytes={done}-"))
-            .header(reqwest::header::ACCEPT_ENCODING, "identity")
+            .header(reqwest::header::ACCEPT_ENCODING, "identity");
+        if let Some(c) = cookie_value(spec.cookies.as_deref())? {
+            req = req.header(reqwest::header::COOKIE, c);
+        }
+        let resp = req
             .send()
             .await
             .with_context(|| format!("refresh: GET {cur} failed"))?;

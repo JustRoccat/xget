@@ -131,81 +131,6 @@ fn load_sidecar(meta: &Path, url: &str, total: Option<u64>, _n: usize) -> Option
     Some(sc.segments)
 }
 
-pub fn filename_from_url(url: &str) -> String {
-    if let Ok(parsed) = url::Url::parse(url) {
-        if let Some(q) = parsed.query() {
-            for (k, v) in url::form_urlencoded::parse(q.as_bytes()) {
-                if (k == "file" || k == "name" || k == "filename") && !v.is_empty() {
-                    return sanitize_filename(&v);
-                }
-            }
-        }
-        if let Some(seg) = parsed
-            .path_segments()
-            .and_then(|mut s| s.rfind(|p| !p.is_empty()))
-        {
-            let decoded = urlencoding_decode(seg);
-            if !decoded.is_empty() {
-                return sanitize_filename(&decoded);
-            }
-        }
-    }
-    let tail = url.split(['?', '#']).next().unwrap_or(url);
-    let tail = tail.trim_end_matches('/').rsplit('/').next().unwrap_or("");
-    if tail.is_empty() {
-        "download.bin".to_string()
-    } else {
-        sanitize_filename(tail)
-    }
-}
-
-fn urlencoding_decode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2]))
-        {
-            out.push((h * 16 + l) as char);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i] as char);
-        i += 1;
-    }
-    out
-}
-
-fn hex(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
-fn sanitize_filename(name: &str) -> String {
-    let n: String = name
-        .chars()
-        .map(|c| {
-            if matches!(c, '/' | '\\' | '\0') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let n = n.trim();
-    if n.is_empty() || n == "." || n == ".." {
-        "download.bin".to_string()
-    } else {
-        n.to_string()
-    }
-}
-
 pub fn resolve_output(
     url: &str,
     output_opt: Option<PathBuf>,
@@ -217,28 +142,11 @@ pub fn resolve_output(
         }
         let looks_like_dir = o.as_path().exists() && o.as_path().is_dir();
         if looks_like_dir {
-            return Ok(o.join(filename_from_url(url)));
+            return Ok(o.join(crate::util::filename_from_url(url)));
         }
         return Ok(o);
     }
-    Ok(download_dir.join(filename_from_url(url)))
-}
-
-fn make_client_with(proxy: Option<&str>) -> Result<Client> {
-    let mut b = Client::builder()
-        .user_agent("xget/0.1 (+https://github.com/JustRoccat/xget)")
-        .pool_max_idle_per_host(ADAPTIVE_MAX)
-        .pool_idle_timeout(Duration::from_secs(90))
-        .tcp_keepalive(Duration::from_secs(20))
-        .tcp_nodelay(true)
-        .connect_timeout(Duration::from_secs(15));
-    if let Some(p) = proxy {
-        b = b.proxy(reqwest::Proxy::all(p).with_context(|| format!("bad proxy URL: {p}"))?);
-    }
-    b.build().context("cannot create HTTP client")
-}
-fn make_client() -> Result<Client> {
-    make_client_with(None)
+    Ok(download_dir.join(crate::util::filename_from_url(url)))
 }
 
 fn parse_total_from_content_range(v: &str) -> Option<u64> {
@@ -254,7 +162,7 @@ pub async fn run_download(url: &str, out_path: &Path, opts: &DownloadOptions) ->
     let _ = std::fs::remove_file(pause_sentinel(out_path));
     let _ = fafo::tuning_status();
 
-    let client = make_client_with(opts.proxy.as_deref())?;
+    let client = crate::engine::http_client(opts.proxy.as_deref())?;
     fafo::prefetch_dns(url).await;
     let url_owned = url.to_string();
     let explicit_probe = tokio::time::timeout(
@@ -788,7 +696,7 @@ async fn segmented(
     let mp = MultiProgress::new();
     let total_bar = mp.add(ProgressBar::new(total));
     total_bar.set_style(engine::total_style());
-    total_bar.set_message(engine::short_name(out_path));
+    total_bar.set_message(crate::util::short_name(out_path));
     total_bar.set_position(already);
 
     let shared: Arc<std::sync::Mutex<Vec<SegState>>> = Arc::new(std::sync::Mutex::new(segs));
@@ -1396,7 +1304,7 @@ async fn single_stream(
             b
         }
     };
-    bar.set_message(engine::short_name(out_path));
+    bar.set_message(crate::util::short_name(out_path));
     bar.set_position(resume_from.min(bar.length().unwrap_or(resume_from)));
 
     let limiter: Option<Arc<Limiter>> = opts.speed_limit_bps.map(|b| Arc::new(Limiter::new(b)));

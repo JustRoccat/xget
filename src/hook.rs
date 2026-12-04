@@ -1,4 +1,3 @@
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -95,18 +94,7 @@ fn file_name_from_url(url: &str) -> String {
                 .and_then(|mut s| s.next_back().map(|x| x.to_string()))
                 .filter(|n| !n.trim().is_empty())
         })
-        .map(|n| {
-            n.chars()
-                .map(|c| {
-                    if matches!(c, '/' | '\\' | '\0') {
-                        '_'
-                    } else {
-                        c
-                    }
-                })
-                .collect::<String>()
-        })
-        .filter(|n| !n.is_empty() && n != "." && n != "..")
+        .map(|n| crate::util::sanitize_filename(&n))
         .unwrap_or_else(|| "download.bin".to_string())
 }
 

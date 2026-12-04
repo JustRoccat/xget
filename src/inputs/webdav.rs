@@ -45,7 +45,7 @@ impl WebdavInput {
         if path.is_empty() {
             path = "/".to_string();
         }
-        path = percent_decode(&path);
+        path = crate::util::percent_decode(&path);
         Ok(WebdavParts {
             host,
             port,
@@ -71,7 +71,10 @@ impl WebdavInput {
         } else {
             format!(":{}", p.port)
         };
-        Ok(format!("{scheme}://{auth}{}{}{}", p.host, port_part, p.path))
+        Ok(format!(
+            "{scheme}://{auth}{}{}{}",
+            p.host, port_part, p.path
+        ))
     }
 
     fn client(proxy: Option<&str>) -> Result<reqwest::Client> {
@@ -90,14 +93,19 @@ impl WebdavInput {
         let client = Self::client(proxy)?;
         let body = r#"<?xml version="1.0"?><propfind xmlns="DAV:"><prop><resourcetype/><getcontentlength/><href/></prop></propfind>"#;
         let resp = client
-            .request(reqwest::Method::from_bytes(b"PROPFIND").unwrap(), target.as_str())
+            .request(
+                reqwest::Method::from_bytes(b"PROPFIND").unwrap(),
+                target.as_str(),
+            )
             .header("Depth", depth)
             .header("Content-Type", "application/xml")
             .body(body)
             .send()
             .await
             .context("webdav PROPFIND failed")?;
-        if resp.status() != reqwest::StatusCode::from_u16(207).unwrap() && !resp.status().is_success() {
+        if resp.status() != reqwest::StatusCode::from_u16(207).unwrap()
+            && !resp.status().is_success()
+        {
             bail!("webdav PROPFIND failed (HTTP {})", resp.status());
         }
         resp.text().await.context("cannot read PROPFIND body")
@@ -110,7 +118,9 @@ impl WebdavInput {
         let base_path = Self::parse(&self.url)?.path;
         for h in hrefs {
             let full = prop_href_to_webdav(&self.url, &h);
-            let p = WebdavInput::parse(&full).map(|x| x.path).unwrap_or_default();
+            let p = WebdavInput::parse(&full)
+                .map(|x| x.path)
+                .unwrap_or_default();
             if p == base_path {
                 continue;
             }
@@ -175,7 +185,11 @@ pub fn prop_href_to_webdav(base: &str, href: &str) -> String {
     }
     if href.starts_with("http://") || href.starts_with("https://") {
         if let Ok(u) = url::Url::parse(href) {
-            let scheme = if u.scheme() == "https" { "webdavs" } else { "webdav" };
+            let scheme = if u.scheme() == "https" {
+                "webdavs"
+            } else {
+                "webdav"
+            };
             let mut s = format!("{scheme}://{}", u.host_str().unwrap_or(""));
             if let Some(port) = u.port() {
                 s.push_str(&format!(":{port}"));
@@ -206,34 +220,6 @@ pub fn prop_href_to_webdav(base: &str, href: &str) -> String {
         }
     }
     format!("{scheme}://{host}{port_part}{dir}{href}")
-}
-
-fn percent_decode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let b = s.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let (Some(h), Some(l)) = (hexval(b[i + 1]), hexval(b[i + 2]))
-        {
-            out.push((h * 16 + l) as char);
-            i += 3;
-            continue;
-        }
-        out.push(b[i] as char);
-        i += 1;
-    }
-    out
-}
-
-fn hexval(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 impl Input for WebdavInput {
@@ -381,7 +367,10 @@ mod tests {
         let xml_ns = r#"<?xml version="1.0"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>/files/c.bin</D:href></D:response><d:response><d:href>/files/d.bin</d:href></d:response><D:response><D:href>/files/c.bin</D:href></D:response></D:multistatus>"#;
         let h_ns = parse_propfind_hrefs(xml_ns);
         assert_eq!(h_ns, vec!["/files/c.bin", "/files/d.bin"]);
-        assert_eq!(getcontentlength_of("<a><getcontentlength>42</getcontentlength></a>"), Some(42));
+        assert_eq!(
+            getcontentlength_of("<a><getcontentlength>42</getcontentlength></a>"),
+            Some(42)
+        );
         assert!(is_collection_xml("<x><collection/></x>"));
         assert!(!is_collection_xml("<x><file/></x>"));
     }
