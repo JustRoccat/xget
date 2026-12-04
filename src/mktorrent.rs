@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use sha1::{Digest, Sha1};
 
+type CollectedFiles = (String, Vec<(Vec<String>, PathBuf, u64)>);
+
 #[derive(Debug, Clone, Default)]
 pub struct BuildOptions {
     pub trackers: Vec<String>,
@@ -104,7 +106,7 @@ fn bint(v: i64) -> Vec<u8> {
     o
 }
 
-fn collect_files(source: &Path) -> Result<(String, Vec<(Vec<String>, PathBuf, u64)>)> {
+fn collect_files(source: &Path) -> Result<CollectedFiles> {
     if source.is_file() {
         let meta = std::fs::metadata(source)
             .with_context(|| format!("cannot read {}", source.display()))?;
@@ -179,7 +181,7 @@ pub fn build_torrent_bytes(source: &Path, opts: &BuildOptions) -> Result<(Vec<u8
         bail!("nothing to pack (total size is 0): {}", source.display());
     }
     let piece_len = opts.piece_len.unwrap_or_else(|| default_piece_len(total));
-    if piece_len < 16 * 1024 || piece_len > 16 * 1024 * 1024 {
+    if !(16 * 1024..=16 * 1024 * 1024).contains(&piece_len) {
         bail!("piece length out of range (16K-16M)");
     }
     let mut pieces: Vec<u8> = Vec::new();

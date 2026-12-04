@@ -150,6 +150,69 @@ pub fn resolve_output(
     Ok(download_dir.join(crate::util::filename_from_url(url)))
 }
 
+#[allow(dead_code)]
+pub fn content_disposition_filename(header: &str) -> Option<String> {
+    let lower = header.to_lowercase();
+    if let Some(pos) = lower.find("filename*=") {
+        let raw = header[pos + "filename*=".len()..]
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches('"')
+            .trim();
+        let pct = match raw.splitn(3, '\'').collect::<Vec<_>>().as_slice() {
+            [_, _, v] => v,
+            _ => raw,
+        };
+        let name = pct_decode(pct);
+        if !name.trim().is_empty() {
+            return Some(crate::util::sanitize_filename(name.trim()));
+        }
+    }
+    let key = "filename=";
+    let pos = lower.find(key)?;
+    let mut raw = header[pos + key.len()..]
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim();
+    raw = raw.trim_matches('"').trim();
+    if raw.is_empty() {
+        return None;
+    }
+    Some(crate::util::sanitize_filename(raw))
+}
+
+#[allow(dead_code)]
+fn pct_decode(s: &str) -> String {
+    let mut buf = Vec::with_capacity(s.len());
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = (hex_byte(b[i + 1]), hex_byte(b[i + 2]))
+        {
+            buf.push(h * 16 + l);
+            i += 3;
+        } else {
+            buf.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+fn hex_byte(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 fn parse_total_from_content_range(v: &str) -> Option<u64> {
     v.rsplit('/').next()?.trim().parse::<u64>().ok()
 }
@@ -1600,5 +1663,23 @@ mod fafo_tests {
     fn compression_only_without_range() {
         assert!(use_compression(false));
         assert!(!use_compression(true));
+    }
+
+    #[test]
+    fn content_disposition_prefers_filename_star() {
+        assert_eq!(
+            content_disposition_filename("attachment; filename*=UTF-8''%E2%82%ACrates.bin")
+                .as_deref(),
+            Some("€rates.bin")
+        );
+        assert_eq!(
+            content_disposition_filename("attachment; filename=\"plain.bin\"").as_deref(),
+            Some("plain.bin")
+        );
+        assert_eq!(
+            content_disposition_filename("attachment; filename=bare.bin").as_deref(),
+            Some("bare.bin")
+        );
+        assert_eq!(content_disposition_filename("attachment"), None);
     }
 }

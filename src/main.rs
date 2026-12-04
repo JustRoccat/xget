@@ -156,6 +156,9 @@ async fn real_main() -> Result<()> {
             cookies_file,
             captcha,
             proxy,
+            checksum,
+            expected_size,
+            json,
         } => {
             cmd_add(
                 url,
@@ -175,10 +178,13 @@ async fn real_main() -> Result<()> {
                 cookies_file,
                 captcha,
                 proxy,
+                checksum,
+                expected_size,
+                json,
             )
             .await
         }
-        Command::List {} => cmd_list(),
+        Command::List { json } => cmd_list(json),
         Command::Pause { id } => cmd_pause(id),
         Command::Resume {
             id,
@@ -190,7 +196,7 @@ async fn real_main() -> Result<()> {
             proxy,
         } => cmd_resume(id, connections, mirrors, no_auto_mirror, http3, seed, proxy).await,
         Command::Remove { id, delete_files } => cmd_remove(id, delete_files),
-        Command::Status { id } => cmd_status(id),
+        Command::Status { id, json } => cmd_status(id, json),
         Command::Queue {
             urls,
             file,
@@ -203,6 +209,8 @@ async fn real_main() -> Result<()> {
             http3,
             seed,
             proxy,
+            checksum,
+            expected_size,
         } => {
             cmd_queue(
                 urls,
@@ -216,6 +224,8 @@ async fn real_main() -> Result<()> {
                 http3,
                 seed,
                 proxy,
+                checksum,
+                expected_size,
             )
             .await
         }
@@ -290,6 +300,8 @@ async fn real_main() -> Result<()> {
             connections,
             speed_limit,
             retries,
+            dry_run,
+            reject_regex,
         } => {
             cmd_mirror(
                 url,
@@ -301,6 +313,8 @@ async fn real_main() -> Result<()> {
                 connections,
                 speed_limit,
                 retries,
+                dry_run,
+                reject_regex,
             )
             .await
         }
@@ -331,6 +345,9 @@ async fn real_main() -> Result<()> {
             piece,
         } => cmd_mktorrent(path, trackers, name, piece),
         Command::Daemon { action } => cmd_daemon(action),
+        Command::Completions { shell } => cmd_completions(shell),
+        Command::Clear {} => cmd_clear(),
+        Command::Retry { id } => cmd_resume(id, None, Vec::new(), false, false, None, None).await,
         Command::__DaemonRun {} => crate::daemon::run_server().await,
     }
 }
@@ -358,6 +375,8 @@ async fn cmd_mirror(
     connections: Option<usize>,
     speed_limit: Option<String>,
     retries: u32,
+    dry_run: bool,
+    reject_regex: Option<String>,
 ) -> Result<()> {
     if crate::torrent::detect(&url).is_some() || url.to_lowercase().starts_with("s3://") {
         bail!(
@@ -389,6 +408,8 @@ async fn cmd_mirror(
         },
         retries,
         proxy: None,
+        dry_run,
+        reject_regex,
     };
     let started = Instant::now();
     let shown = crate::engine::redact_url(&url);
@@ -398,18 +419,111 @@ async fn cmd_mirror(
     println!("xget mirror: {shown} -> {}", dir.display());
     let rep = crate::mirror::mirror_url(&url, &dir, &opts).await?;
     println!(
-        "xget mirror: {} file(s), {} in {} ({} page(s))",
+        "xget mirror: {} file(s){} {} in {} ({} page(s))",
         rep.files.len(),
+        if dry_run { " [dry-run]" } else { "" },
         format_bytes(rep.bytes),
         format_duration_precise(started.elapsed().as_secs_f64()),
         rep.pages
     );
     for f in &rep.files {
-        println!("  got  {}", f.display());
+        if dry_run {
+            println!("  would get  {}", f.display());
+        } else {
+            println!("  got  {}", f.display());
+        }
     }
     for s in &rep.skipped {
         println!("  skip {s}");
     }
+    Ok(())
+}
+
+fn emit_line(json: bool, line: String) {
+    if json {
+        eprintln!("{line}");
+    } else {
+        println!("{line}");
+    }
+}
+
+fn parse_checksum_arg(s: &str) -> Result<String> {
+    let t = s.trim();
+    if let Some(hex) = t
+        .strip_prefix("sha256:")
+        .or_else(|| t.strip_prefix("SHA256:"))
+    {
+        let hex = hex.trim();
+        if hex.is_empty() {
+            bail!("--checksum needs sha256:HEX (empty hash)");
+        }
+        return Ok(hex.to_string());
+    }
+    bail!("--checksum needs sha256:HEX (got '{s}')");
+}
+
+fn verify_post_download(
+    path: &Path,
+    checksum: Option<&str>,
+    expected_size: Option<u64>,
+) -> Result<()> {
+    if let Some(want) = expected_size {
+        let got = std::fs::metadata(path)
+            .with_context(|| format!("cannot stat {}", path.display()))?
+            .len();
+        if got != want {
+            bail!(
+                "size mismatch for {}: got {got}, expected {want}",
+                path.display()
+            );
+        }
+    }
+    if let Some(spec) = checksum {
+        let hex = parse_checksum_arg(spec)?;
+        let req = crate::verify::VerifyRequest {
+            sha256: Some(hex),
+            blake3: None,
+        };
+        crate::verify::verify_file(path, &req)?;
+    }
+    Ok(())
+}
+
+fn cmd_completions(shell: String) -> Result<()> {
+    use clap::CommandFactory;
+    use clap_complete::{
+        generate,
+        shells::{Bash, Elvish, Fish, PowerShell, Zsh},
+    };
+    let mut cmd = Cli::command();
+    let name = "xget";
+    match shell.to_lowercase().as_str() {
+        "bash" => generate(Bash, &mut cmd, name, &mut std::io::stdout()),
+        "zsh" => generate(Zsh, &mut cmd, name, &mut std::io::stdout()),
+        "fish" => generate(Fish, &mut cmd, name, &mut std::io::stdout()),
+        "powershell" | "power-shell" | "ps" => {
+            generate(PowerShell, &mut cmd, name, &mut std::io::stdout())
+        }
+        "elvish" => generate(Elvish, &mut cmd, name, &mut std::io::stdout()),
+        _ => bail!("unknown shell: {shell} (use bash/zsh/fish/powershell/elvish)"),
+    }
+    Ok(())
+}
+
+fn cmd_clear() -> Result<()> {
+    let mut store = Store::load()?;
+    let ids: Vec<u32> = store
+        .all()
+        .iter()
+        .filter(|r| matches!(r.status, Status::Completed | Status::Failed))
+        .map(|r| r.id)
+        .collect();
+    let removed = ids.len();
+    for id in ids {
+        store.remove(id);
+    }
+    store.save()?;
+    println!("xget clear: removed {removed} completed/failed record(s).");
     Ok(())
 }
 
@@ -684,8 +798,20 @@ async fn cmd_add(
     cookies_file: Option<PathBuf>,
     captcha: Option<String>,
     proxy: Option<String>,
+    checksum: Option<String>,
+    expected_size: Option<u64>,
+    json: bool,
 ) -> Result<()> {
     let cookies = merge_cookies(cookies, cookies_file)?;
+    if checksum.is_some() || expected_size.is_some() {
+        let is_other = torrent::detect(&url).is_some()
+            || metalink_source(&url)
+            || remote_scheme(&url).is_some()
+            || delta;
+        if is_other {
+            bail!("--checksum/--expected-size work with plain http(s) URLs only");
+        }
+    }
     let shown = crate::engine::redact_url(&url);
     if shown != url {
         eprintln!("warning: URL contains password - redacted in logs");
@@ -762,42 +888,60 @@ async fn cmd_add(
             let _ = s.save();
         }
     }
-    println!("xget #{id}: {shown}");
+    emit_line(json, format!("xget #{id}: {shown}"));
     if let Some(ref src) = referer {
-        println!(
-            "  source:       {} (link-refresh on 403/410/expired)",
-            crate::engine::redact_url(src)
+        emit_line(
+            json,
+            format!(
+                "  source:       {} (link-refresh on 403/410/expired)",
+                crate::engine::redact_url(src)
+            ),
         );
     }
-    println!("  target:       {}", out.display());
-    println!("  connections:  {conns} (ceiling; final mode picked by throttle probe)");
+    emit_line(json, format!("  target:       {}", out.display()));
+    emit_line(
+        json,
+        format!("  connections:  {conns} (ceiling; final mode picked by throttle probe)"),
+    );
     if !mirrors.is_empty() {
-        println!("  mirrors:    {} (explicit)", mirrors.len());
+        emit_line(json, format!("  mirrors:    {} (explicit)", mirrors.len()));
         for m in &mirrors {
-            println!("    - {}", crate::engine::redact_url(m));
+            emit_line(json, format!("    - {}", crate::engine::redact_url(m)));
         }
     }
     if no_auto_mirror {
-        println!("  auto-mirror: disabled (--no-auto-mirror)");
+        emit_line(
+            json,
+            "  auto-mirror: disabled (--no-auto-mirror)".to_string(),
+        );
     } else {
         let auto = downloader::auto_candidates(&url);
         if !auto.is_empty() {
-            println!(
-                "  auto-mirror: {} candidates (TTFB ranking before start)",
-                auto.len()
+            emit_line(
+                json,
+                format!(
+                    "  auto-mirror: {} candidates (TTFB ranking before start)",
+                    auto.len()
+                ),
             );
         } else {
-            println!("  auto-mirror: no rule for this host");
+            emit_line(json, "  auto-mirror: no rule for this host".to_string());
         }
     }
     if http3 {
-        println!("  http3:       QUIC attempt (fallback to H2/1.1 without error)");
+        emit_line(
+            json,
+            "  http3:       QUIC attempt (fallback to H2/1.1 without error)".to_string(),
+        );
     }
-    println!(
-        "  limit:      {}",
-        limit
-            .map(|b| format_speed(b as f64))
-            .unwrap_or_else(|| "none".into())
+    emit_line(
+        json,
+        format!(
+            "  limit:      {}",
+            limit
+                .map(|b| format_speed(b as f64))
+                .unwrap_or_else(|| "none".into())
+        ),
     );
 
     let started = Instant::now();
@@ -862,6 +1006,18 @@ async fn cmd_add(
     match res {
         Ok(sum) => {
             let wall = started.elapsed().as_secs_f64();
+            if let Err(ve) = verify_post_download(&out, checksum.as_deref(), expected_size) {
+                let msg = ve.to_string();
+                let mut store = Store::load()?;
+                if let Some(r) = store.get_mut(id) {
+                    r.status = Status::Failed;
+                    r.error = Some(msg.clone());
+                    r.total_bytes = Some(sum.total_bytes);
+                    r.downloaded = sum.total_bytes;
+                }
+                store.save()?;
+                bail!("xget #{id}: verify failed: {msg}");
+            }
             let mut store = Store::load()?;
             if let Some(r) = store.get_mut(id) {
                 r.status = Status::Completed;
@@ -881,29 +1037,50 @@ async fn cmd_add(
                 }
             }
             store.save()?;
-            if via_daemon {
-                crate::daemon::daemon_complete(id, sum.total_bytes);
-                println!("xget #{id}: {} [daemon]", sum.report());
-            } else {
-                println!("xget #{id}: {}", sum.report());
-            }
-            println!("  file:  {}", out.display());
-            if !sum.mirrors.is_empty() {
+            if json {
+                eprintln!("xget #{id}: {}", sum.report());
+                eprintln!("  file:  {}", out.display());
                 println!(
-                    "  sources: {} (+{} auto)",
-                    1 + sum.mirrors.len(),
-                    sum.mirrors.len()
+                    "{}",
+                    serde_json::json!({
+                        "id": id,
+                        "url": url,
+                        "output": out.to_string_lossy(),
+                        "total_bytes": sum.total_bytes,
+                        "status": "completed",
+                    })
+                );
+            } else {
+                if via_daemon {
+                    crate::daemon::daemon_complete(id, sum.total_bytes);
+                    println!("xget #{id}: {} [daemon]", sum.report());
+                } else {
+                    println!("xget #{id}: {}", sum.report());
+                }
+                println!("  file:  {}", out.display());
+            }
+            if !sum.mirrors.is_empty() {
+                emit_line(
+                    json,
+                    format!(
+                        "  sources: {} (+{} auto)",
+                        1 + sum.mirrors.len(),
+                        sum.mirrors.len()
+                    ),
                 );
                 for m in &sum.mirrors {
-                    println!("    + {}", crate::engine::redact_url(m));
+                    emit_line(json, format!("    + {}", crate::engine::redact_url(m)));
                 }
             }
-            println!(
-                "  time:  {} (wall: {})",
-                format_duration_precise(sum.elapsed_secs),
-                format_duration_precise(wall)
+            emit_line(
+                json,
+                format!(
+                    "  time:  {} (wall: {})",
+                    format_duration_precise(sum.elapsed_secs),
+                    format_duration_precise(wall)
+                ),
             );
-            println!("  avg speed: {}", format_speed(sum.avg_bps));
+            emit_line(json, format!("  avg speed: {}", format_speed(sum.avg_bps)));
             Ok(())
         }
         Err(e) => {
@@ -939,6 +1116,21 @@ async fn cmd_add(
                             let res2 = via_input(&fresh, &out, &opts).await;
                             match res2 {
                                 Ok(sum2) => {
+                                    if let Err(ve) = verify_post_download(
+                                        &out,
+                                        checksum.as_deref(),
+                                        expected_size,
+                                    ) {
+                                        let msg2 = format!("{msg}; verify failed: {ve}");
+                                        let mut store = Store::load()?;
+                                        if let Some(r) = store.get_mut(id) {
+                                            r.status = Status::Failed;
+                                            r.error = Some(msg2.clone());
+                                            r.downloaded = done;
+                                        }
+                                        store.save()?;
+                                        bail!("xget #{id}: download failed: {msg2}");
+                                    }
                                     let mut store = Store::load()?;
                                     if let Some(r) = store.get_mut(id) {
                                         r.status = Status::Completed;
@@ -948,8 +1140,26 @@ async fn cmd_add(
                                         r.downloaded = sum2.total_bytes;
                                     }
                                     store.save()?;
-                                    println!("xget #{id}: {} (after link-refresh)", sum2.report());
-                                    println!("  file:  {}", out.display());
+                                    emit_line(
+                                        json,
+                                        format!(
+                                            "xget #{id}: {} (after link-refresh)",
+                                            sum2.report()
+                                        ),
+                                    );
+                                    emit_line(json, format!("  file:  {}", out.display()));
+                                    if json {
+                                        println!(
+                                            "{}",
+                                            serde_json::json!({
+                                                "id": id,
+                                                "url": fresh,
+                                                "output": out.to_string_lossy(),
+                                                "total_bytes": sum2.total_bytes,
+                                                "status": "completed",
+                                            })
+                                        );
+                                    }
                                     return Ok(());
                                 }
                                 Err(e2) => {
@@ -1006,7 +1216,6 @@ fn metalink_source(arg: &str) -> bool {
     }
     url::Url::parse(arg).is_ok_and(|u| u.scheme() == "http" || u.scheme() == "https")
 }
-
 
 async fn cmd_add_remote(
     url: String,
@@ -1465,70 +1674,45 @@ async fn cmd_add_torrent(
     }
 }
 
-fn cmd_list() -> Result<()> {
-    if crate::daemon::daemon_active() {
+fn cmd_list(json: bool) -> Result<()> {
+    let mut via_daemon = false;
+    let records: Vec<Record> = if crate::daemon::daemon_active() {
         if let Some(resp) = crate::daemon::rpc_block("list", serde_json::json!({})) {
             if resp.get("error").is_none() {
-                let records: Vec<Record> = resp
+                let recs: Vec<Record> = resp
                     .get("result")
                     .and_then(|r| r.get("records"))
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
                     .unwrap_or_default();
-                if records.is_empty() {
-                    println!("No downloads. Add the first one: xget add <url>");
-                    return Ok(());
-                }
-                println!(
-                    "{:<5} {:<8} {:>12}  {:<32}  URL",
-                    "ID", "STATUS", "SIZE", "FILE"
-                );
-                println!("{}", "-".repeat(100));
-                for r in &records {
-                    let size = match r.total_bytes {
-                        Some(t) => format_bytes(t),
-                        None => "?".to_string(),
-                    };
-                    let file = Path::new(&r.output)
-                        .file_name()
-                        .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_else(|| r.output.clone());
-                    let redacted = crate::engine::redact_url(&r.url);
-                    let url_short = if redacted.len() > 52 {
-                        format!("{}...", &redacted[..52])
-                    } else {
-                        redacted
-                    };
-                    let extra = r
-                        .error
-                        .as_ref()
-                        .map(|e| format!(" ({e})"))
-                        .unwrap_or_default();
-                    println!(
-                        "{:<5} {:<8} {:>12}  {:<32}  {}{} [daemon]",
-                        r.id,
-                        r.status.label(),
-                        size,
-                        truncate(&file, 32),
-                        url_short,
-                        extra
-                    );
-                }
-                return Ok(());
+                via_daemon = true;
+                recs
+            } else {
+                Store::load()?.all().to_vec()
             }
+        } else {
+            Store::load()?.all().to_vec()
         }
-    }
-    let store = Store::load()?;
-    let all = store.all();
-    if all.is_empty() {
-        println!("No downloads. Add the first one: xget add <url>");
+    } else {
+        Store::load()?.all().to_vec()
+    };
+    if records.is_empty() {
+        if json {
+            eprintln!("No downloads. Add the first one: xget add <url>");
+            println!("[]");
+        } else {
+            println!("No downloads. Add the first one: xget add <url>");
+        }
         return Ok(());
     }
-    println!(
-        "{:<5} {:<8} {:>12}  {:<32}  URL",
-        "ID", "STATUS", "SIZE", "FILE"
+    let mut human = format!(
+        "{:<5} {:<8} {:>12}  {:<32}  URL\n{}",
+        "ID",
+        "STATUS",
+        "SIZE",
+        "FILE",
+        "-".repeat(100)
     );
-    println!("{}", "-".repeat(100));
-    for r in all {
+    for r in &records {
         let size = match r.total_bytes {
             Some(t) => format_bytes(t),
             None => "?".to_string(),
@@ -1548,15 +1732,23 @@ fn cmd_list() -> Result<()> {
             .as_ref()
             .map(|e| format!(" ({e})"))
             .unwrap_or_default();
-        println!(
-            "{:<5} {:<8} {:>12}  {:<32}  {}{}",
+        let suffix = if via_daemon { " [daemon]" } else { "" };
+        human.push_str(&format!(
+            "\n{:<5} {:<8} {:>12}  {:<32}  {}{}{}",
             r.id,
             r.status.label(),
             size,
             truncate(&file, 32),
             url_short,
-            extra
-        );
+            extra,
+            suffix
+        ));
+    }
+    if json {
+        eprintln!("{human}");
+        println!("{}", serde_json::to_string(&records)?);
+    } else {
+        println!("{human}");
     }
     Ok(())
 }
@@ -2073,7 +2265,7 @@ fn cleanup_record_files(rec: &Record, delete_files: bool) -> bool {
     true
 }
 
-fn cmd_status(id: Option<u32>) -> Result<()> {
+fn cmd_status(id: Option<u32>, json: bool) -> Result<()> {
     if crate::daemon::daemon_active() {
         let params = match id {
             Some(i) => serde_json::json!({"id": i}),
@@ -2087,10 +2279,20 @@ fn cmd_status(id: Option<u32>) -> Result<()> {
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
                     .unwrap_or_default();
                 if records.is_empty() {
-                    println!("No downloads.");
+                    if json {
+                        eprintln!("No downloads.");
+                        println!("[]");
+                    } else {
+                        println!("No downloads.");
+                    }
                     return Ok(());
                 }
-                print_status_records(&records, true);
+                if json {
+                    eprintln!("{}", status_text(&records, true));
+                    println!("{}", serde_json::to_string(&records)?);
+                } else {
+                    print_status_records(&records, true);
+                }
                 return Ok(());
             }
         }
@@ -2105,12 +2307,51 @@ fn cmd_status(id: Option<u32>) -> Result<()> {
         None => store.all().iter().collect(),
     };
     if recs.is_empty() {
-        println!("No downloads.");
+        if json {
+            eprintln!("No downloads.");
+            println!("[]");
+        } else {
+            println!("No downloads.");
+        }
         return Ok(());
     }
     let owned: Vec<Record> = recs.into_iter().cloned().collect();
-    print_status_records(&owned, false);
+    if json {
+        eprintln!("{}", status_text(&owned, false));
+        println!("{}", serde_json::to_string(&owned)?);
+    } else {
+        print_status_records(&owned, false);
+    }
     Ok(())
+}
+
+fn status_text(recs: &[Record], via_daemon: bool) -> String {
+    let mut out = String::new();
+    for r in recs {
+        let live = r.downloaded;
+        let total = r.total_bytes;
+        let pct = match total {
+            Some(t) if t > 0 => format!("{:.1}%", live as f64 / t as f64 * 100.0),
+            _ => "?".to_string(),
+        };
+        out.push_str(&format!(
+            "xget #{} [{}]\n  url:       {}\n  file:      {}\n  progress:  {} / {} ({})\n",
+            r.id,
+            r.status.label(),
+            r.url,
+            r.output,
+            format_bytes(live),
+            total.map(format_bytes).unwrap_or_else(|| "?".into()),
+            pct
+        ));
+        if via_daemon {
+            out.push_str(&format!(
+                "  via: daemon socket {}\n",
+                crate::daemon::socket_path().display()
+            ));
+        }
+    }
+    out
 }
 
 fn print_status_records(recs: &[Record], via_daemon: bool) -> bool {
@@ -2208,6 +2449,8 @@ async fn cmd_queue(
     http3: bool,
     seed: u64,
     proxy: Option<String>,
+    checksum: Option<String>,
+    expected_size: Option<u64>,
 ) -> Result<()> {
     if let Some(f) = file {
         let raw = std::fs::read_to_string(&f)
@@ -2222,6 +2465,9 @@ async fn cmd_queue(
     }
     if urls.is_empty() {
         bail!("queue is empty - provide URLs or --file with a list");
+    }
+    if let Some(spec) = checksum.as_deref() {
+        parse_checksum_arg(spec).map(|_| ())?;
     }
     if urls.iter().any(|u| crate::engine::redact_url(u) != *u) {
         eprintln!("warning: URL contains password - redacted in logs");
@@ -2240,6 +2486,9 @@ async fn cmd_queue(
         let mut store = Store::load()?;
         for u in &urls {
             if torrent::detect(u).is_some() {
+                if checksum.is_some() || expected_size.is_some() {
+                    bail!("--checksum/--expected-size work with plain http(s) URLs only");
+                }
                 let folder = dir.clone();
                 let id = store.add(
                     u.clone(),
@@ -2322,6 +2571,8 @@ async fn cmd_queue(
             only_files: None,
             proxy: proxy.clone(),
         };
+        let q_checksum = checksum.clone();
+        let q_expected = expected_size;
         set.spawn(async move {
             let _permit = sem
                 .acquire_owned()
@@ -2394,6 +2645,45 @@ async fn cmd_queue(
             let res = via_input(&url, &out, &opts).await;
             match res {
                 Ok(sum) => {
+                    if let Some(want) = q_expected {
+                        let got = std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0);
+                        if got != want {
+                            let msg = format!("size mismatch: got {got}, expected {want}");
+                            let mut s = Store::load()
+                                .with_context(|| format!("xget #{id}: cannot load state"))?;
+                            if let Some(r) = s.get_mut(id) {
+                                r.status = Status::Failed;
+                                r.error = Some(msg.clone());
+                                r.downloaded = got;
+                            }
+                            let _ = s.save();
+                            println!("xget #{id}: ERROR: {msg}");
+                            return Ok::<(), anyhow::Error>(());
+                        }
+                    }
+                    if let Some(spec) = q_checksum.as_deref() {
+                        let hex = spec
+                            .strip_prefix("sha256:")
+                            .or_else(|| spec.strip_prefix("SHA256:"))
+                            .unwrap_or(spec)
+                            .trim();
+                        let req = crate::verify::VerifyRequest {
+                            sha256: Some(hex.to_string()),
+                            blake3: None,
+                        };
+                        if let Err(ve) = crate::verify::verify_file(&out, &req) {
+                            let msg = ve.to_string();
+                            let mut s = Store::load()
+                                .with_context(|| format!("xget #{id}: cannot load state"))?;
+                            if let Some(r) = s.get_mut(id) {
+                                r.status = Status::Failed;
+                                r.error = Some(msg.clone());
+                            }
+                            let _ = s.save();
+                            println!("xget #{id}: ERROR: {msg}");
+                            return Ok::<(), anyhow::Error>(());
+                        }
+                    }
                     let mut s =
                         Store::load().with_context(|| format!("xget #{id}: cannot load state"))?;
                     if let Some(r) = s.get_mut(id) {
@@ -2712,7 +3002,7 @@ async fn reject_media_page(url: &str) -> Result<()> {
         bail!("{}", media_rejection_msg(url));
     }
     if let Ok(client) = reqwest::Client::builder()
-        .user_agent("xget/0.1 (+https://github.com/JustRoccat/xget)")
+        .user_agent("xget/0.2 (+https://github.com/JustRoccat/xget)")
         .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(10))
         .build()

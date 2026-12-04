@@ -1,6 +1,6 @@
 [package]
 name = "xget"
-version = "0.1.2"
+version = "0.2.0"
 edition = "2024"
 description = "xget: fast multi-connection download manager for the terminal: segmented Range downloads, queue, torrents, and curl-like requests."
 license = "GPL-3.0-only"
@@ -16,6 +16,7 @@ axum = "0.8.9"
 blake3 = "1"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
 dirs = "6"
 futures = "0.3"
 hmac = "0.13.0"
@@ -39,6 +40,13 @@ http3 = ["reqwest/http3"]
 
 [lints.clippy]
 unwrap_used = "deny"
+
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "segmented"
+harness = false
 
 [profile.release]
 lto = true

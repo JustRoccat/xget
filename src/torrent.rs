@@ -363,6 +363,7 @@ pub fn runtime_threads() -> usize {
         .max(8)
 }
 
+#[allow(dead_code)]
 pub fn perf_session_options() -> SessionOptions {
     perf_session_options_with(None)
 }
@@ -410,7 +411,7 @@ pub struct TorrentDone {
 
 async fn fetch_remote_torrent(url: &str) -> Result<Vec<u8>> {
     let client = reqwest::Client::builder()
-        .user_agent("xget/0.1 (+https://github.com/JustRoccat/xget)")
+        .user_agent("xget/0.2 (+https://github.com/JustRoccat/xget)")
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(120))
         .build()
@@ -457,10 +458,10 @@ pub async fn run(
     let _ = std::fs::remove_file(&sentinel);
 
     let only_files = opts.only_files.clone();
-    if let Some(ref v) = only_files {
-        if v.is_empty() {
-            bail!("empty --files selection");
-        }
+    if let Some(ref v) = only_files
+        && v.is_empty()
+    {
+        bail!("empty --files selection");
     }
 
     let (add, expected_hash): (AddTorrent<'_>, Option<String>) = match source {

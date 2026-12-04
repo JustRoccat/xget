@@ -79,7 +79,7 @@ impl WebdavInput {
 
     fn client(proxy: Option<&str>) -> Result<reqwest::Client> {
         let mut b = reqwest::Client::builder()
-            .user_agent("xget/0.1 (+https://github.com/JustRoccat/xget)")
+            .user_agent("xget/0.2 (+https://github.com/JustRoccat/xget)")
             .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(60));
         if let Some(p) = proxy {

@@ -134,7 +134,7 @@ pub async fn probe_h3(url: &str) -> bool {
     #[cfg(feature = "http3")]
     {
         let client = match Client::builder()
-            .user_agent("xget/0.1 (+https://github.com/JustRoccat/xget)")
+            .user_agent("xget/0.2 (+https://github.com/JustRoccat/xget)")
             .build()
         {
             Ok(c) => c,

@@ -53,7 +53,7 @@ pub fn is_interrupted(e: &anyhow::Error) -> bool {
 
 pub fn http_client(proxy: Option<&str>) -> Result<reqwest::Client> {
     let mut b = reqwest::Client::builder()
-        .user_agent("xget/0.1 (+https://github.com/JustRoccat/xget)")
+        .user_agent("xget/0.2 (+https://github.com/JustRoccat/xget)")
         .pool_max_idle_per_host(32)
         .pool_idle_timeout(Duration::from_secs(90))
         .tcp_keepalive(Duration::from_secs(20))

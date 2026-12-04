@@ -8,15 +8,15 @@ use serde_json::{Value, json};
 use crate::state::{Engine, Status, Store};
 
 pub fn runtime_dir() -> PathBuf {
-    if let Ok(v) = std::env::var("XGET_RUNTIME_DIR") {
-        if !v.trim().is_empty() {
-            return PathBuf::from(v);
-        }
+    if let Ok(v) = std::env::var("XGET_RUNTIME_DIR")
+        && !v.trim().is_empty()
+    {
+        return PathBuf::from(v);
     }
-    if let Ok(v) = std::env::var("XDG_RUNTIME_DIR") {
-        if !v.trim().is_empty() {
-            return PathBuf::from(v);
-        }
+    if let Ok(v) = std::env::var("XDG_RUNTIME_DIR")
+        && !v.trim().is_empty()
+    {
+        return PathBuf::from(v);
     }
     std::env::temp_dir()
 }

@@ -1,5 +1,6 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
@@ -16,6 +17,8 @@ pub struct MirrorOptions {
     pub speed_limit_bps: Option<u64>,
     pub retries: u32,
     pub proxy: Option<String>,
+    pub dry_run: bool,
+    pub reject_regex: Option<String>,
 }
 
 impl Default for MirrorOptions {
@@ -29,6 +32,8 @@ impl Default for MirrorOptions {
             speed_limit_bps: None,
             retries: 5,
             proxy: None,
+            dry_run: false,
+            reject_regex: None,
         }
     }
 }
@@ -54,6 +59,30 @@ pub async fn mirror_url(start: &str, out_dir: &Path, opts: &MirrorOptions) -> Re
     }
     if !opts.recursive {
         let target = target_path(out_dir, &u)?;
+        if rejected_by_regex(opts.reject_regex.as_deref(), start) {
+            return Ok(MirrorReport {
+                pages: 0,
+                files: vec![],
+                bytes: 0,
+                skipped: vec![format!("{start} (--reject-regex filtered)")],
+            });
+        }
+        if opts.dry_run {
+            return Ok(MirrorReport {
+                pages: 0,
+                files: vec![target],
+                bytes: 0,
+                skipped: vec![],
+            });
+        }
+        if is_fresh(start, &target, opts.proxy.as_deref()).await {
+            return Ok(MirrorReport {
+                pages: 0,
+                files: vec![],
+                bytes: 0,
+                skipped: vec![format!("{start} (not modified)")],
+            });
+        }
         let sum = download_file(start, &target, opts).await?;
         return Ok(MirrorReport {
             pages: 0,
@@ -62,6 +91,7 @@ pub async fn mirror_url(start: &str, out_dir: &Path, opts: &MirrorOptions) -> Re
             skipped: vec![],
         });
     }
+    let robots = fetch_robots_disallows(start, opts.proxy.as_deref()).await;
     let mut report = MirrorReport::default();
     let mut visited: HashSet<String> = HashSet::new();
     let mut pages: VecDeque<(String, usize)> = VecDeque::from([(start.to_string(), 0)]);
@@ -96,6 +126,16 @@ pub async fn mirror_url(start: &str, out_dir: &Path, opts: &MirrorOptions) -> Re
                 report.skipped.push(format!("{abs} (other host)"));
                 continue;
             }
+            if rejected_by_regex(opts.reject_regex.as_deref(), &abs) {
+                report
+                    .skipped
+                    .push(format!("{abs} (--reject-regex filtered)"));
+                continue;
+            }
+            if robots_blocked(&robots, &abs) {
+                report.skipped.push(format!("{abs} (robots.txt disallow)"));
+                continue;
+            }
             if abs.split(['?', '#']).next().unwrap_or(&abs).ends_with('/') {
                 if depth < opts.level {
                     pages.push_back((abs, depth + 1));
@@ -119,6 +159,14 @@ pub async fn mirror_url(start: &str, out_dir: &Path, opts: &MirrorOptions) -> Re
     for f in file_urls {
         let u = url::Url::parse(&f).with_context(|| format!("invalid URL: {f}"))?;
         let target = target_path(out_dir, &u)?;
+        if opts.dry_run {
+            report.files.push(target);
+            continue;
+        }
+        if is_fresh(&f, &target, opts.proxy.as_deref()).await {
+            report.skipped.push(format!("{f} (not modified)"));
+            continue;
+        }
         match download_file(&f, &target, opts).await {
             Ok(sum) => {
                 report.bytes += sum.total_bytes;
@@ -199,6 +247,12 @@ async fn mirror_webdav(start: &str, out_dir: &Path, opts: &MirrorOptions) -> Res
                 report.skipped.push(format!("{child} (other host)"));
                 continue;
             }
+            if rejected_by_regex(opts.reject_regex.as_deref(), &child) {
+                report
+                    .skipped
+                    .push(format!("{child} (--reject-regex filtered)"));
+                continue;
+            }
             if child
                 .split(['?', '#'])
                 .next()
@@ -241,6 +295,14 @@ async fn mirror_webdav(start: &str, out_dir: &Path, opts: &MirrorOptions) -> Res
     for f in file_urls {
         let u = url::Url::parse(&f).with_context(|| format!("invalid URL: {f}"))?;
         let target = target_path(out_dir, &u)?;
+        if opts.dry_run {
+            report.files.push(target);
+            continue;
+        }
+        if is_fresh(&f, &target, opts.proxy.as_deref()).await {
+            report.skipped.push(format!("{f} (not modified)"));
+            continue;
+        }
         match download_file(&f, &target, opts).await {
             Ok(sum) => {
                 report.bytes += sum.total_bytes;
@@ -477,6 +539,187 @@ fn wildcard_bytes(p: &[u8], t: &[u8]) -> bool {
     false
 }
 
+pub fn matches_reject(pattern: &str, url: &str) -> bool {
+    let pat = pattern.as_bytes();
+    let txt = url.as_bytes();
+    let (mut p, anchored_start) = if pat.first() == Some(&b'^') {
+        (&pat[1..], true)
+    } else {
+        (pat, false)
+    };
+    let mut anchored_end = false;
+    if p.last() == Some(&b'$') && p.len() >= 2 && p[p.len() - 2] != b'\\' {
+        anchored_end = true;
+        p = &p[..p.len() - 1];
+    }
+    if anchored_start {
+        return match_here_end(p, txt, anchored_end);
+    }
+    for i in 0..=txt.len() {
+        if match_here_end(p, &txt[i..], anchored_end) {
+            return true;
+        }
+    }
+    false
+}
+
+fn match_here_end(p: &[u8], t: &[u8], anchored_end: bool) -> bool {
+    if p.is_empty() {
+        return !anchored_end || t.is_empty();
+    }
+    if p.len() >= 2 && p[1] == b'*' {
+        let atom = p[0];
+        let rest = &p[2..];
+        let mut i = 0;
+        loop {
+            if match_here_end(rest, &t[i..], anchored_end) {
+                return true;
+            }
+            if i >= t.len() {
+                return false;
+            }
+            let c = t[i];
+            if atom != b'.' && atom != c {
+                return false;
+            }
+            i += 1;
+        }
+    }
+    if t.is_empty() {
+        return false;
+    }
+    let (pc, plen) = if p[0] == b'\\' && p.len() >= 2 {
+        (p[1], 2)
+    } else {
+        (p[0], 1)
+    };
+    if pc != b'.' && pc != t[0] {
+        return false;
+    }
+    match_here_end(&p[plen..], &t[1..], anchored_end)
+}
+
+fn rejected_by_regex(reject: Option<&str>, url: &str) -> bool {
+    match reject {
+        Some(p) if !p.trim().is_empty() => matches_reject(p.trim(), url),
+        _ => false,
+    }
+}
+
+async fn fetch_robots_disallows(start: &str, proxy: Option<&str>) -> Vec<String> {
+    let Ok(u) = url::Url::parse(start) else {
+        return Vec::new();
+    };
+    if u.scheme() != "http" && u.scheme() != "https" {
+        return Vec::new();
+    }
+    let Some(host) = u.host_str() else {
+        return Vec::new();
+    };
+    let mut base = format!("{}://{host}", u.scheme());
+    if let Some(port) = u.port() {
+        base.push_str(&format!(":{port}"));
+    }
+    base.push_str("/robots.txt");
+    let Ok(client) = crate::engine::http_client(proxy) else {
+        return Vec::new();
+    };
+    let Ok(resp) = tokio::time::timeout(Duration::from_secs(5), client.get(&base).send()).await
+    else {
+        return Vec::new();
+    };
+    let Ok(resp) = resp else {
+        return Vec::new();
+    };
+    if !resp.status().is_success() {
+        return Vec::new();
+    };
+    let Ok(body) = tokio::time::timeout(Duration::from_secs(5), resp.text()).await else {
+        return Vec::new();
+    };
+    let Ok(text) = body else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim().eq_ignore_ascii_case("disallow")
+        {
+            let mut v = v.trim().to_string();
+            if v.is_empty() {
+                continue;
+            }
+            if let Some(pos) = v.find('*') {
+                v.truncate(pos);
+            }
+            v = v.trim_end_matches('$').trim().to_string();
+            if v.is_empty() {
+                continue;
+            }
+            out.push(v);
+        }
+    }
+    out
+}
+
+fn robots_blocked(disallows: &[String], url: &str) -> bool {
+    if disallows.is_empty() {
+        return false;
+    }
+    let Ok(u) = url::Url::parse(url) else {
+        return false;
+    };
+    let path = u.path();
+    disallows.iter().any(|d| path.starts_with(d.as_str()))
+}
+
+async fn is_fresh(url: &str, target: &Path, proxy: Option<&str>) -> bool {
+    let mtime = match std::fs::metadata(target).and_then(|m| m.modified()) {
+        Ok(t) => t,
+        Err(_) => return false,
+    };
+    let dt: chrono::DateTime<chrono::Utc> = mtime.into();
+    let ims = dt.format("%a, %d %b %Y %H:%M:%S GMT").to_string();
+    let Ok(client) = crate::engine::http_client(proxy) else {
+        return false;
+    };
+    let req = client
+        .head(url)
+        .header(reqwest::header::IF_MODIFIED_SINCE, ims);
+    let Ok(resp) = tokio::time::timeout(Duration::from_secs(5), req.send()).await else {
+        return false;
+    };
+    let Ok(resp) = resp else {
+        return false;
+    };
+    if resp.status() == reqwest::StatusCode::NOT_MODIFIED {
+        return true;
+    }
+    let Some(lm) = resp
+        .headers()
+        .get(reqwest::header::LAST_MODIFIED)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string())
+    else {
+        return false;
+    };
+    let Some(remote_ts) = parse_http_date(&lm) else {
+        return false;
+    };
+    remote_ts <= dt.timestamp()
+}
+
+fn parse_http_date(s: &str) -> Option<i64> {
+    let normalized = s.trim().replace("GMT", "+0000").replace("UTC", "+0000");
+    chrono::DateTime::parse_from_rfc2822(&normalized)
+        .map(|d| d.timestamp())
+        .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,6 +784,25 @@ mod tests {
         assert!(!is_skipped_scheme("http://h/f.iso"));
         assert!(same_host("http://h:8080/a/", "http://h:8080/b"));
         assert!(!same_host("http://h/a/", "http://evil/a"));
+    }
+
+    #[test]
+    fn reject_regex_and_robots_prefix() {
+        assert!(matches_reject(r"\.zip$", "http://h/f.zip"));
+        assert!(!matches_reject(r"\.zip$", "http://h/f.iso"));
+        assert!(matches_reject("private/.*", "http://h/private/a.bin"));
+        assert!(!rejected_by_regex(None, "http://h/a.bin"));
+        assert!(rejected_by_regex(Some(r"\.bin$"), "http://h/a.bin"));
+        assert!(robots_blocked(
+            &["/private".to_string()],
+            "http://h/private/a"
+        ));
+        assert!(!robots_blocked(
+            &["/private".to_string()],
+            "http://h/public/a"
+        ));
+        assert!(robots_blocked(&["/".to_string()], "http://h/anything"));
+        assert!(parse_http_date("Sun, 06 Nov 1994 08:49:37 GMT").is_some());
     }
 
     async fn start_tree() -> (String, HashSet<String>) {

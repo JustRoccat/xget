@@ -91,10 +91,10 @@ pub fn extract_link(html: &str, selector: &str) -> Option<String> {
     }
     if let Some(pos) = html.find(needle) {
         let after = &html[pos + needle.len()..];
-        if let Some(u) = first_url(after) {
-            if u.starts_with("http://") || u.starts_with("https://") {
-                return Some(u);
-            }
+        if let Some(u) = first_url(after)
+            && (u.starts_with("http://") || u.starts_with("https://"))
+        {
+            return Some(u);
         }
         if let Some(href) = extract_href_after(html, pos) {
             return Some(href);

@@ -53,8 +53,21 @@ pub enum Command {
         captcha: Option<String>,
         #[arg(short = 'x', long = "proxy", value_name = "URL")]
         proxy: Option<String>,
+        #[arg(
+            long,
+            value_name = "SPEC",
+            help = "post-download check, e.g. sha256:HEX"
+        )]
+        checksum: Option<String>,
+        #[arg(long, value_name = "BYTES")]
+        expected_size: Option<u64>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
     },
-    List {},
+    List {
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     Pause {
         id: u32,
     },
@@ -80,6 +93,8 @@ pub enum Command {
     },
     Status {
         id: Option<u32>,
+        #[arg(long, default_value_t = false)]
+        json: bool,
     },
 
     Queue {
@@ -105,6 +120,14 @@ pub enum Command {
         seed: u64,
         #[arg(short = 'x', long = "proxy", value_name = "URL")]
         proxy: Option<String>,
+        #[arg(
+            long,
+            value_name = "SPEC",
+            help = "post-download check, e.g. sha256:HEX"
+        )]
+        checksum: Option<String>,
+        #[arg(long, value_name = "BYTES")]
+        expected_size: Option<u64>,
     },
     Config {
         #[arg(long, default_value_t = false)]
@@ -184,9 +207,9 @@ pub enum Command {
     Verify {
         #[arg(value_name = "FILE")]
         file: PathBuf,
-        #[arg(long, value_name = "HASH", conflicts_with = "blake3")]
+        #[arg(long, value_name = "HASH")]
         sha256: Option<String>,
-        #[arg(long, value_name = "HASH", conflicts_with = "sha256")]
+        #[arg(long, value_name = "HASH")]
         blake3: Option<String>,
     },
     Split {
@@ -224,6 +247,10 @@ pub enum Command {
         speed_limit: Option<String>,
         #[arg(long, default_value_t = 5)]
         retries: u32,
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+        #[arg(long, value_name = "REGEX")]
+        reject_regex: Option<String>,
     },
     Hls {
         #[arg(value_name = "PLAYLIST-URL")]
@@ -252,6 +279,14 @@ pub enum Command {
     Daemon {
         #[arg(value_name = "ACTION")]
         action: String,
+    },
+    Completions {
+        #[arg(value_name = "SHELL", help = "bash/zsh/fish/powershell/elvish")]
+        shell: String,
+    },
+    Clear {},
+    Retry {
+        id: u32,
     },
     #[command(hide = true, name = "__daemon-run")]
     __DaemonRun {},
