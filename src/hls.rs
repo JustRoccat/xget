@@ -661,30 +661,63 @@ pub async fn run_hls(
         ordered.push(u);
     }
     ordered.extend(seg_urls.clone());
+    let parallel = opts.connections.clamp(1, 32);
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(parallel));
+    let pb = indicatif::ProgressBar::new(ordered.len() as u64);
+    pb.set_style(
+        indicatif::ProgressStyle::with_template("{msg} [{bar:32}] {pos}/{len}")
+            .unwrap()
+            .progress_chars("=>-"),
+    );
+    pb.set_message("hls");
+    let mut set = tokio::task::JoinSet::new();
+    for (i, u) in ordered.iter().enumerate() {
+        let sem = sem.clone();
+        let u = u.clone();
+        let tmp = tmp_dir.join(format!("seg{i:06}"));
+        let seg_opts = seg_opts.clone();
+        let pb = pb.clone();
+        set.spawn(async move {
+            let _permit = sem
+                .acquire_owned()
+                .await
+                .map_err(|e| anyhow::anyhow!("semaphore closed: {e}"))?;
+            let _ = std::fs::remove_file(&tmp);
+            downloader::run_download(&u, &tmp, &seg_opts)
+                .await
+                .with_context(|| format!("segment failed: {u}"))?;
+            pb.inc(1);
+            Ok::<_, anyhow::Error>(())
+        });
+    }
+    while let Some(r) = set.join_next().await {
+        match r {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                set.abort_all();
+                pb.finish_and_clear();
+                return Err(e);
+            }
+            Err(e) => {
+                set.abort_all();
+                pb.finish_and_clear();
+                return Err(anyhow::anyhow!("segment task failed: {e}"));
+            }
+        }
+    }
+    pb.finish_and_clear();
     let mut total_written: u64 = 0;
     let f =
         std::fs::File::create(&out).with_context(|| format!("cannot create {}", out.display()))?;
     let mut writer = std::io::BufWriter::new(f);
     for (i, u) in ordered.iter().enumerate() {
         let tmp = tmp_dir.join(format!("seg{i:06}"));
-        let _ = std::fs::remove_file(&tmp);
-        downloader::run_download(u, &tmp, &seg_opts)
-            .await
-            .with_context(|| format!("segment failed: {u}"))?;
         let mut f = std::fs::File::open(&tmp)
             .with_context(|| format!("cannot read segment file {}", tmp.display()))?;
         let n = std::io::copy(&mut f, &mut writer)
             .with_context(|| format!("cannot append segment {u}"))?;
         total_written += n;
         let _ = std::fs::remove_file(&tmp);
-        if (i + 1) % 10 == 0 || i + 1 == ordered.len() {
-            println!(
-                "xget hls: {}/{} segments ({} total)",
-                i + 1,
-                ordered.len(),
-                format_bytes(total_written)
-            );
-        }
     }
     use std::io::Write;
     writer.flush()?;

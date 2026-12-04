@@ -22,7 +22,8 @@ const ADAPTIVE_START: usize = 4;
 const ADAPTIVE_MAX: usize = 32;
 const THROTTLE_PROBE_BYTES: u64 = 512 * 1024;
 const THROTTLE_PROBE_TIMEOUT: Duration = Duration::from_secs(8);
-const WRITE_COALESCE_BYTES: usize = 1024 * 1024;
+// 32 tasks * 1MB would pin 32MB in write buffers; 256KB keeps peak low.
+const WRITE_COALESCE_BYTES: usize = 256 * 1024;
 const MIN_SPLIT_REMAINING: u64 = 256 * 1024;
 
 #[derive(Debug, Clone)]
@@ -614,10 +615,12 @@ async fn segmented(
             .open(&part)
             .with_context(|| format!("cannot create {}", part.display()))?;
         f.set_len(total)
-            .with_context(|| format!("cannot preallocate {}", part.display()))?;
+            .with_context(|| format!("cannot preallocate {} (no space left?)", part.display()))?;
         let md = f.metadata()?;
         if md.len() != total {
-            f.set_len(total)?;
+            f.set_len(total).with_context(|| {
+                format!("cannot preallocate {} (no space left?)", part.display())
+            })?;
         }
     }
 
@@ -1257,6 +1260,18 @@ async fn finalize(part: &Path, meta: &Path, out_path: &Path) -> Result<()> {
         .await
         .with_context(|| format!("cannot move {} -> {}", part.display(), out_path.display()))?;
     let _ = std::fs::remove_file(meta);
+    if let Ok(f) = std::fs::File::open(out_path) {
+        let _ = f.sync_all();
+    }
+    #[cfg(unix)]
+    {
+        let dir = out_path.parent().filter(|p| !p.as_os_str().is_empty());
+        if let Some(d) = dir
+            && let Ok(df) = std::fs::File::open(d)
+        {
+            let _ = df.sync_all();
+        }
+    }
     Ok(())
 }
 

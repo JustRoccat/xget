@@ -189,15 +189,46 @@ async fn assemble_from_manifest(
     sentinel: &Path,
     started: std::time::Instant,
 ) -> Result<EngineSummary> {
-    let local = std::fs::read(target).unwrap_or_default();
-    let usable = local.len() as u64 == m.total;
+    use std::io::Read;
+    let usable = std::fs::metadata(target).map(|md| md.len()).unwrap_or(0) == m.total;
     let mut missing: Vec<u64> = Vec::new();
     if usable {
+        let mut f = std::fs::File::open(target)
+            .with_context(|| format!("cannot open {}", target.display()))?;
+        let mut buf = vec![0u8; 1024 * 1024];
         for (i, expect) in m.blocks.iter().enumerate() {
-            let from = i as u64 * m.block_size;
-            let to = (from + m.block_size).min(m.total) as usize;
-            let got = blake3::hash(&local[from as usize..to]).to_hex().to_string();
-            if !got.eq_ignore_ascii_case(expect.trim()) {
+            let block_len = m.block_size.min(m.total - i as u64 * m.block_size);
+            let mut hasher = blake3::Hasher::new();
+            let mut left = block_len;
+            while left > 0 {
+                let want = left.min(buf.len() as u64) as usize;
+                let mut got = 0;
+                while got < want {
+                    match f.read(&mut buf[got..want]) {
+                        Ok(0) => break,
+                        Ok(n) => got += n,
+                        Err(e) => {
+                            return Err(e)
+                                .with_context(|| format!("cannot read {}", target.display()));
+                        }
+                    }
+                }
+                if got == 0 {
+                    break;
+                }
+                hasher.update(&buf[..got]);
+                left -= got as u64;
+                if got < want {
+                    break;
+                }
+            }
+            if left != 0
+                || !hasher
+                    .finalize()
+                    .to_hex()
+                    .to_string()
+                    .eq_ignore_ascii_case(expect.trim())
+            {
                 missing.push(i as u64);
             }
         }
@@ -230,7 +261,12 @@ async fn assemble_from_manifest(
             .open(part)?;
         f.set_len(m.total)?;
         if usable {
-            f.write_all(&local)?;
+            use std::io::Seek;
+            let mut src = std::fs::File::open(target)
+                .with_context(|| format!("cannot open {}", target.display()))?;
+            f.seek(std::io::SeekFrom::Start(0))?;
+            std::io::copy(&mut src, &mut f)
+                .with_context(|| format!("cannot stage {}", part.display()))?;
         }
         let mut done = (m.blocks.len() as u64 - missing.len() as u64) * m.block_size;
         done = done.min(m.total);
@@ -278,10 +314,22 @@ async fn assemble_from_manifest(
         f.flush()?;
     }
     pb.finish_with_message("delta done");
-    let assembled = std::fs::read(part).context("cannot read assembled delta")?;
-    if blake3::hash(&assembled).to_hex().to_string() != m.total_blake3.to_lowercase() {
-        let _ = std::fs::remove_file(part);
-        bail!("delta verification failed for {url} (total blake3 mismatch)");
+    {
+        use std::io::Read;
+        let mut vf = std::fs::File::open(part).context("cannot read assembled delta")?;
+        let mut hasher = blake3::Hasher::new();
+        let mut buf = vec![0u8; 1024 * 1024];
+        loop {
+            let n = vf.read(&mut buf).context("cannot read assembled delta")?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        if hasher.finalize().to_hex().to_string() != m.total_blake3.to_lowercase() {
+            let _ = std::fs::remove_file(part);
+            bail!("delta verification failed for {url} (total blake3 mismatch)");
+        }
     }
     std::fs::rename(part, target)
         .with_context(|| format!("cannot rename {} to {}", part.display(), target.display()))?;
