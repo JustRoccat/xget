@@ -122,6 +122,12 @@ fn lock_path_for(state: &PathBuf) -> PathBuf {
 
 fn acquire_state_lock(state: &PathBuf) -> Result<()> {
     let lock = lock_path_for(state);
+    if let Some(parent) = state.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create directory {}", parent.display()))?;
+    }
     for _ in 0..100 {
         if let Ok(md) = std::fs::metadata(&lock) {
             if let Ok(mtime) = md.modified() {
@@ -136,7 +142,12 @@ fn acquire_state_lock(state: &PathBuf) -> Result<()> {
             .open(&lock)
         {
             Ok(_) => return Ok(()),
-            Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                std::thread::sleep(std::time::Duration::from_millis(50))
+            }
+            Err(e) => {
+                return Err(e).with_context(|| format!("cannot create {}", lock.display()));
+            }
         }
     }
     anyhow::bail!("state file is locked: {}", lock_path_for(state).display())
