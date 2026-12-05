@@ -1,6 +1,6 @@
 [package]
 name = "xget"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "xget: fast multi-connection download manager for the terminal: segmented Range downloads, queue, torrents, and curl-like requests."
 license = "GPL-3.0-only"
